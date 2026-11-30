@@ -86,7 +86,7 @@ Manjaro dotfiles, управляемые через **GNU Stow**. OpenCode зд�
 | **bash-dev** | subagent | Bash-скрипты, автоматизация, хуки, cron, systemd | `newapi/free-code` · Ротатор (алиас шлюза) |
 | **util-dev** | subagent | Утилиты (макросы, нотификации, rofi, dunst) | `newapi/free-code` · Ротатор (алиас шлюза) |
 | **stow-ops** | subagent | Stow-операции, реструктуризация, миграция, дрейф | `newapi/free-general` · Ротатор (алиас шлюза) |
-| **verifier** | subagent | Верификатор применимости (синтаксис, stow dry-run) — dotfiles-specific | `newapi/free-code` · Ротатор (алиас шлюза) |
+| **verifier** | subagent | Верификатор применимости (синтаксис, stow dry-run) — dotfiles-specific | `nvidia/poolside/laguna-xs-2.1` · временно, Р-Д-052 |
 | **tree-cop** | subagent (global) | Коп чистоты дерева и выкладки ветки (параллельные сессии, /ship) | `newapi/free-code` · Ротатор (алиас шлюза) |
 | **system-audit** | subagent (global) | read-only аудит системы/экосистемы | `newapi/free-general` · Ротатор (алиас шлюза) |
 | **system-ops** | subagent (global) | approval-gated high-risk apply planning | `newapi/free-code` · Ротатор (алиас шлюза) |
@@ -117,6 +117,13 @@ coding → `newapi/free-code`, general → `newapi/free-general`.
 падения на неё учтён. Буквальное требование Р-109 «разные провайдеры у двух
 проверяющих» внутри одного шлюза невыполнимо — это отклонение зафиксировано
 открыто, а не спрятано.
+
+**30.11 — слово владельца (Р-Д-052):** пока цепочка `newapi/free-code` не починена
+(она запрещена как проверяющая: две фабрикации вывода), проверяющий работает на
+прямом пине `nvidia/poolside/laguna-xs-2.1`, минуя шлюз. Reviewer не меняется —
+остаётся на `newapi/free-general` через шлюз. Условие возврата: после починки
+`newapi/free-code` вернуть общий режим «все субагенты через `newapi`», пин
+verifier — `newapi/free-code`.
 **Урок про гейт:** `pin-check` смотрит каталог OpenCode (`GET /api/model`), а в
 нём мёртвая модель ещё числится живой — каталог провайдера (`GET /v1/models` на
 нашем ключе: 32 модели, `deepseek*` отсутствует) и каталог OpenCode расходятся.
