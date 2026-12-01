@@ -48,20 +48,17 @@ chosen_ext=""
 
 if [[ ${#external_outputs[@]} -eq 0 ]]; then
     layout="single"
-elif [[ " ${external_outputs[*]} " =~ " DP-3 " ]]; then
-    # DP-3 present — use dual-right geometry (dual-right.sh is hardcoded for DP-3)
+elif [[ ${#external_outputs[@]} -ge 1 ]]; then
+    # Любой внешний connected output — dual справа от ноутбука.
+    # Если их несколько — берём первый (обычно только один кабель вставлен).
     layout="dual"
-    chosen_ext="DP-3"
-else
-    # External output(s) present but not DP-3 — unsupported, abort
-    echo "monitor-setup: external output(s) [${external_outputs[*]}] connected, but only DP-3 is supported" >&2
-    exit 2
+    chosen_ext="${external_outputs[0]}"
 fi
 
 # --- Build command ---
 case "$layout" in
     dual)
-        cmd=("$HOME/.screenlayout/dual-right.sh")
+        cmd=("$HOME/.screenlayout/dual-right.sh" "$chosen_ext")
         ;;
     single)
         cmd=("$HOME/.screenlayout/single.sh")
