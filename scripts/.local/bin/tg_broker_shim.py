@@ -60,6 +60,7 @@ class Message:
 
     def __init__(self, row, out=False):
         self.id = row.get("id")
+        self.chat_id = row.get("chat_id")
         self.text = row.get("text_preview") or ""
         self.raw_text = self.text
         iso = row.get("date") or ""
@@ -80,12 +81,21 @@ class Message:
 class _Event:
     """Обёртка shim-сообщения под Telethon-событие (events.NewMessage.Event).
 
-    Сторожи поздорены под Telethon: делают m = event.message и читают
-    event.id / event.chat_id / event.is_private. Сырой Message им не
-    подходит — у него нет поля message; AttributeError падал в
-    try/except насоса (tg_broker_shim.py:238-239 до фикса) и событие
-    бесследно терялось; доставлялся только 20-с досмотром sync_portal
-    (wake=catchup).
+    Поддерживает обе конвенции сторожей:
+      * forks (portal/serp/dv/trademind, tg-watch): m = event.message —
+        поле message есть;
+      * tg-guard: handle(m) с прямым m.id / m.text / m.media / m.get_sender()
+        — недостающие атрибуты делегируются обёрнутому Message через
+        __getattr__.
+
+    chat_id берётся из сообщения/строки события, если доступен; иначе None
+    (шим работает в scope одного чата профиля, реальный chat_id нижнего
+    уровня здесь не известен).
+
+    Сырой Message не подходит ни для одной конвенции: у него нет поля
+    message, AttributeError падал в try/except насоса
+    (tg_broker_shim.py:278-279 до фикса) и событие бесследно терялось;
+    доставлялся только 20-с досмотром sync_portal (wake=catchup).
     """
 
     __slots__ = ("message", "id", "chat_id", "is_private", "out")
@@ -93,12 +103,19 @@ class _Event:
     def __init__(self, msg):
         self.message = msg
         self.id = getattr(msg, "id", None)
-        # Шим работает в scope одного чата (профиль); реальный chat_id
-        # lower-level неизвестен на этом слое, храним атрибут для совместимости
-        # с API сторожей.
-        self.chat_id = None
+        self.chat_id = getattr(msg, "chat_id", None)
         self.is_private = False
         self.out = getattr(msg, "out", False)
+
+    def __getattr__(self, name):
+        """Делегирование неизвестных атрибутов обёрнутому сообщению.
+
+        Позволяет стилю tg-guard (handle(m) с прямым m.id/m.text/m.media/
+        m.get_sender()) работать на одном и том же объекте события.
+        """
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self.message, name)
 
 
 def _log_handler_error(handler, msg_id, exc):
