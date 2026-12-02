@@ -64,11 +64,19 @@ set_env() {
     local value="$1"
     local http_value="${2:-}"
     mkdir -p "$(dirname "$PROXY_CONF")"
-    cat > "$PROXY_CONF" <<-ENDFILE
+    if [ -z "$value" ] && [ -z "$http_value" ]; then
+        # off: записи нет вовсе (не «ALL_PROXY=» пустой) — «чистит всё» буквально
+        cat > "$PROXY_CONF" <<-ENDFILE
+		# Systemd user environment proxy configuration
+		# Managed by proxyctl — do not edit manually
+		ENDFILE
+    else
+        cat > "$PROXY_CONF" <<-ENDFILE
 		# Systemd user environment proxy configuration
 		# Managed by proxyctl — do not edit manually
 		ALL_PROXY=${value}
 		ENDFILE
+    fi
     if [ -n "$http_value" ]; then
         cat >> "$PROXY_CONF" <<-ENDFILE
 		HTTP_PROXY=${http_value}
