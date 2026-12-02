@@ -223,6 +223,44 @@ class Broker:
             raise ValueError(f"канал {name!r} не подключён (нет чата в env)")
         return self.entities[name]
 
+    def _require_target(self, prof, target):
+        """Для целевого профиля (hr): цель обязательна и в белом списке.
+
+        Проверка чисто локальная — без обращения к сети. Возвращает
+        нормализованную цель или None для не-целевых профилей.
+        """
+        if prof.get("targeted"):
+            if target in (None, "", "chat"):
+                raise ValueError(
+                    f"профиль {prof['name']}: цель (target) обязательна "
+                    f"(@username или числовой id чата)")
+            norm = tg_profile.normalize_target(target)
+            allowed = tg_profile.load_targets(prof)
+            if norm not in allowed:
+                raise ValueError(
+                    f"профиль {prof['name']}: цель {target!r} не в белом "
+                    f"списке {prof.get('targets_file')} — отказ без сети")
+            return norm
+        return None
+
+    async def _resolve_entity(self, profile, target):
+        """Разрешить цель (@username или числовой id) в сущность Telethon.
+
+        Резолв по сети на каждый вызов; при ошибке — честная ошибка,
+        демон не падает (ловится в handle).
+        """
+        s = str(target).strip()
+        if s.startswith("@"):
+            s = s[1:]
+        try:
+            if s.lstrip("-").isdigit():
+                return await self.client.get_entity(int(s))
+            return await self.client.get_entity(s)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(
+                f"не удалось разрешить цель {target!r}: "
+                f"{type(exc).__name__}: {exc}")
+
     def _check_topic(self, prof, target, for_send=True):
         if target in (None, "", "chat"):
             if prof.get("chat_scope"):
@@ -263,6 +301,24 @@ class Broker:
 
     async def read(self, profile, target, limit=20, min_id=0):
         prof = self._prof(profile)
+        if prof.get("targeted"):
+            # hr-режим: цель — @username или числовой id, обязательна, в белом
+            # списке (проверка локальная — без сети); сущность резолвится по
+            # сети только после прохождения белого списка.
+            self._require_target(prof, target)
+            ent = await self._resolve_entity(profile, target)
+            msgs = []
+            async for m in self.client.iter_messages(
+                    ent, limit=int(limit), min_id=int(min_id)):
+                msgs.append(m)
+            out = []
+            for m in sorted(msgs, key=lambda x: x.id):
+                row = _row(m, prof)
+                out.append({"id": m.id, "topic": None, "date": row["date"],
+                            "from": row["from"], "text": m.text or "",
+                            "out": bool(getattr(m, "out", False)),
+                            "row": row})
+            return {"ok": True, "count": len(out), "messages": out}
         topic = self._check_topic(prof, target, for_send=False)
         ent = self._entity(profile)
         msgs = []
@@ -284,8 +340,13 @@ class Broker:
 
     async def send(self, profile, target, text, entities=None, reply_to=None):
         prof = self._prof(profile)
-        topic = self._check_topic(prof, target, for_send=True)
-        ent = self._entity(profile)
+        if prof.get("targeted"):
+            self._require_target(prof, target)
+            ent = await self._resolve_entity(profile, target)
+            topic = None
+        else:
+            topic = self._check_topic(prof, target, for_send=True)
+            ent = self._entity(profile)
         if not (text or "").strip():
             raise ValueError("пустой текст — нечего отправлять")
         objs = _entities_from_dicts(entities)
@@ -294,7 +355,33 @@ class Broker:
                                              reply_to=anchor,
                                              parse_mode=None,
                                              formatting_entities=objs)
-        return {"ok": True, "id": sent.id, "topic": topic}
+        return {"ok": True, "id": sent.id,
+                "topic": topic, "target": target if prof.get("targeted") else None}
+
+    async def send_file(self, profile, target, path, caption=None):
+        prof = self._prof(profile)
+        if prof.get("targeted"):
+            self._require_target(prof, target)
+            ent = await self._resolve_entity(profile, target)
+            topic = None
+        else:
+            topic = self._check_topic(prof, target, for_send=True)
+            ent = self._entity(profile)
+        if path is None:
+            raise ValueError("путь к файлу не передан (path)")
+        path = os.path.expanduser(str(path))
+        if not os.path.isabs(path):
+            raise ValueError(f"путь к файлу должен быть абсолютным: {path!r}")
+        if not os.path.exists(path):
+            raise ValueError(f"файл не существует: {path!r}")
+        if not os.path.isfile(path):
+            raise ValueError(f"путь не файл: {path!r}")
+        name = os.path.basename(path)
+        size = os.path.getsize(path)
+        sent = await self.client.send_file(ent, path, caption=caption)
+        return {"ok": True, "id": getattr(sent, "id", None),
+                "file": name, "size": size,
+                "topic": topic, "target": target if prof.get("targeted") else None}
 
     async def watch(self, writer, profile, target):
         prof = self._prof(profile)
@@ -337,6 +424,10 @@ class Broker:
                                       req.get("text", ""),
                                       req.get("entities"),
                                       req.get("reply_to"))
+            elif op == "send_file":
+                res = await self.send_file(profile, req.get("target"),
+                                           req.get("path", ""),
+                                           req.get("caption"))
             elif op == "watch":
                 await self.watch(writer, profile, req.get("target"))
                 return

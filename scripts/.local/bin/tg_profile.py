@@ -99,6 +99,26 @@ PROFILES = {
         "group_default": "-1003606744594",
         "journal": "journal.jsonl",
     },
+    "hr": {
+        "name": "hr",
+        # Платформа recruiting-hr: множество целевых адресов (чаты резюме,
+        # публичные фиды, личные диалоги). Чата в env нет и быть не должно —
+        # брокер стартует без группы, цель указывается явно в каждом запросе.
+        # Ключ и сессия общие (account.session); env_file может отсутствовать —
+        # профиль обязан работать без него.
+        "env_file": "~/.config/hr-tg/tg.env",
+        "session": "~/.local/state/tg-auth/account.session",
+        "state_dir": "~/.local/state/hr-tg",
+        "targeted": True,
+        "chat_scope": True,
+        "allow_dm": True,
+        "targets_file": "~/.config/hr-tg/targets.json",
+        "group_key": None,          # нет привязки к одному чату
+        "group_default": None,
+        "allowed_topics": None,
+        "read_topics": None,
+        "journal": "journal.jsonl",
+    },
 }
 
 PREVIEW_MAX = 200
@@ -176,6 +196,47 @@ def load_env(path):
             k, v = line.split("=", 1)
             env[k.strip()] = v.strip().strip("'\"")
     return env
+
+
+def normalize_target(target):
+    """Нормализовать адрес цели для белого списка профиля hr.
+
+    username — без leading @, в нижнем регистре;
+    числовой id (в т.ч. отрицательный для суперчата/канала) — как есть.
+    """
+    s = str(target).strip()
+    if s.startswith("@"):
+        s = s[1:]
+    if s.lstrip("-").isdigit():
+        return s
+    return s.lower()
+
+
+def load_targets(p=None):
+    """Белый список целей профиля hr: читается из targets.json при каждом вызове.
+
+    Правка файла действует без рестарта службы. Возвращает список
+    нормализованных адресов. Отсутствующий или битый файл — пустой список
+    (без падения), поэтому профиль работает и до создания файла.
+    """
+    p = p or profile("hr")
+    path = os.path.expanduser(p.get("targets_file") or "")
+    if not path:
+        return []
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:  # noqa: BLE001 — битый файл = пустой белый список
+        return []
+    targets = data.get("targets", []) if isinstance(data, dict) else []
+    out = []
+    for t in targets:
+        s = normalize_target(t)
+        if s and s not in out:
+            out.append(s)
+    return out
 
 
 def parse_proxy(url):
