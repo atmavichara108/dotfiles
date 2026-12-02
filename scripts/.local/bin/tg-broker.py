@@ -39,6 +39,29 @@ def _expand(p):
     return os.path.expanduser(p)
 
 
+def _session_inodes():
+    """Канонические пары (st_dev, st_ino) файлов сессии.
+
+    Все профили ссылаются на AUTH_SESSION (по константе, не по списку строк);
+    session из каждого профиля попадает в тот же набор. Идентичность inode
+    ловит жёсткие ссылки и symlink-подмены на тот же файл: hardlink на
+    account.session даст ту же (st_dev, st_ino), что и сам файл сессии.
+    """
+    paths = {os.path.abspath(os.path.expanduser(tg_profile.AUTH_SESSION))}
+    for prof in tg_profile.PROFILES.values():
+        s = prof.get("session")
+        if s:
+            paths.add(os.path.abspath(os.path.expanduser(s)))
+    inodes = set()
+    for p in paths:
+        try:
+            st = os.stat(p, follow_symlinks=False)
+        except OSError:
+            continue
+        inodes.add((st.st_dev, st.st_ino))
+    return inodes
+
+
 def _topic_of(msg):
     rt = getattr(msg, "reply_to", None)
     if rt is None:
@@ -403,6 +426,8 @@ class Broker:
             raise ValueError(f"файл не существует: {path!r}")
         if not stat.S_ISREG(st.st_mode):
             raise ValueError(f"путь не обычный файл: {path!r}")
+        if (st.st_dev, st.st_ino) in _session_inodes():
+            raise ValueError("файл сессии отправлять нельзя")
         name = os.path.basename(real)
         size = st.st_size
         sent = await self.client.send_file(ent, path, caption=caption)

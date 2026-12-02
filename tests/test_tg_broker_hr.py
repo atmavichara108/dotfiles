@@ -227,6 +227,69 @@ def test_send_file_ok_returns_name_and_size(tmp_path):
     assert broker.client.sent_files[0][1] == "резюме"
 
 
+def _patch_session(tmp_path):
+    """Перенаправляет константы сессии на временный файл; возвращает restore.
+
+    Патчит tg_broker.tg_profile — тот же объект модуля, который использует
+    _session_inodes() внутри tg-broker (import tg_profile внутри файла создаёт
+    свою копию, поэтому патчить test-уровень tg_profile бесполезно).
+    """
+    session = tmp_path / "account.session"
+    session.write_bytes(b"stub-session-key")
+    prof_mod = tg_broker.tg_profile
+    orig_AUTH_SESSION = prof_mod.AUTH_SESSION
+    orig_profiles = {name: dict(prof) for name, prof in prof_mod.PROFILES.items()}
+    prof_mod.AUTH_SESSION = str(session)
+    for prof in prof_mod.PROFILES.values():
+        prof["session"] = str(session)
+
+    def restore():
+        prof_mod.AUTH_SESSION = orig_AUTH_SESSION
+        for name, prof in prof_mod.PROFILES.items():
+            prof.clear()
+            prof.update(orig_profiles[name])
+
+    return restore, str(session)
+
+
+def test_send_file_session_hardlink_refused(tmp_path):
+    """Жёсткая ссылка на файл сессии — отказ до сети, содержимое не уходит."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    restore, session = _patch_session(tmp_path)
+    try:
+        hl_dir = tmp_path / "hl"
+        hl_dir.mkdir()
+        hardlink = hl_dir / "account.session.link"
+        os.link(session, hardlink)  #same inode, same volume, another directory
+        res = asyncio.run(call_handle(broker, {
+            "op": "send_file", "profile": "hr", "target": "@msk_rabota",
+            "path": str(hardlink)}))
+        assert res["ok"] is False, res
+        assert "сесси" in res["error"].lower()
+        assert broker.client.sent_files == []  # в сеть ничего не ушло
+    finally:
+        restore()
+
+
+def test_send_file_regular_file_ok(tmp_path):
+    """Обычный файл из той же директории — проходит (негативный контроль)."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    restore, session = _patch_session(tmp_path)
+    try:
+        other = tmp_path / "resume.pdf"
+        other.write_bytes(b"%PDF-1.4 stub")
+        res = asyncio.run(call_handle(broker, {
+            "op": "send_file", "profile": "hr", "target": "@msk_rabota",
+            "path": str(other)}))
+        assert res["ok"] is True, res
+        assert res["file"] == "resume.pdf"
+        assert len(broker.client.sent_files) == 1
+    finally:
+        restore()
+
+
 def test_targets_file_reread_each_request(tmp_path):
     """Правка файла действует без рестарта службы."""
     tf = tmp_path / "targets.json"
