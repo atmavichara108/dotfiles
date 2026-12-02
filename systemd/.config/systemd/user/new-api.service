@@ -17,8 +17,8 @@ Environment=HTTPS_PROXY=http://127.0.0.1:10809
 Environment=NO_PROXY=localhost,127.0.0.1,::1,.local
 IPAddressDeny=any
 IPAddressAllow=localhost
-Restart=always
-RestartSec=5
+Restart=on-failure
+RestartSec=30
 
 [Install]
 WantedBy=default.target
