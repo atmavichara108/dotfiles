@@ -216,6 +216,8 @@ def main(argv):
         return  # до сети: Telethon-клиент не запускаем
 
     async def send():
+        # один вход на аккаунт: второй одновременный коннект убивает ключ
+        _key_lock_fd = tg_profile.lock_key(SESSION)
         async with TelegramClient(SESSION, int(api_id), api_hash,
                                   proxy=proxy) as client:
             me = await client.get_me()

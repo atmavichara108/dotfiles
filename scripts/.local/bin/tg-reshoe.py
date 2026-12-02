@@ -111,8 +111,18 @@ def reshoe(name, maya, backup_dir, apply_):
 
 
 def main():
-    args = sys.argv[1:]
-    apply_ = "--apply" in args
+    sys.exit(
+        "tg-reshoe: ОТКАЗ — копирование ключа больше не выполняется.\n"
+        "Причина: копия ключа в двух файлах (канал + сторож) и есть то, что\n"
+        "убивает вход навсегда (AuthKeyDuplicated: ключ ходит с двух адресов).\n"
+        "Правильно (слово владельца 02.12.2026):\n"
+        "  1) вход владельца ОДИН раз: python3 tg-login.py\n"
+        "  2) ключ живёт в одном файле ~/.local/state/tg-auth/account.session\n"
+        "  3) потребители (чтение/отправка/сторож) ходят через tg-broker,\n"
+        "     а не открывают сессию сами.\n"
+        "Если нужно проверить состояние профилей — смотри tg-profile-doctor.py."
+    )
+
     names = [a for a in args if not a.startswith("--")] or sorted(tg_profile.PROFILES)
     global MAYA_SESSION
     MAYA_SESSION = os.path.expanduser(MAYA_SESSION)

@@ -107,6 +107,8 @@ async def main():
             sys.exit("tg-read: задан TG_PROXY, но нет python-socks "
                      "(владелец ставит: pip install --user 'python-socks[asyncio]')")
 
+    # один вход на аккаунт: второй одновременный коннект убивает ключ
+    _key_lock_fd = tg_profile.lock_key(SESSION)
     async with TelegramClient(SESSION, int(api_id), api_hash,
                               proxy=proxy) as client:
         ent = await client.get_entity(int(group))

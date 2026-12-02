@@ -20,12 +20,24 @@ import json
 import os
 import sys
 import time
+import fcntl
+
+# Один вход на аккаунт, один потребитель ключа (слово владельца 02.12.2026).
+# Канонический файл авторизации: сюда пишет tg-login, отсюда читает tg-broker.
+# Копии (*-guard.session и любые «вторые логины» копированием) запрещены:
+# именно копия ключа в двух файлах и убивала вход (AuthKeyDuplicated).
+AUTH_DIR = "~/.local/state/tg-auth"
+AUTH_SESSION = "~/.local/state/tg-auth/account.session"
+AUTH_LOCK = "~/.local/state/tg-auth/account.session.lock"
+BROKER_SOCKET = "~/.local/state/tg-auth/broker.sock"
 
 PROFILES = {
     "ssa": {
         "name": "ssa",
         "env_file": "~/.config/ssa-tg/tg.env",
-        "session": "~/.local/state/ssa-tg/ssa.session",
+        # Один вход на аккаунт (слово владельца 02.12.2026): канал ssa больше
+        # не держит свою копию ключа, а берёт общий файл авторизации.
+        "session": "~/.local/state/tg-auth/account.session",
         "state_dir": "~/.local/state/ssa-tg",
         "group_key": "SSA_GROUP_ID",
         "allowed_topics": {33},
@@ -170,3 +182,30 @@ def parse_proxy(url):
     scheme, _, rest = url.partition("://")
     host, _, port = rest.partition(":")
     return (scheme or "socks5", host, int(port or "1080"))
+
+
+def _key_lock_path(session_path):
+    """Путь замка для сессии: у общего файла авторизации замок один на всех."""
+    path = os.path.abspath(os.path.expanduser(session_path))
+    auth = os.path.abspath(os.path.expanduser(AUTH_SESSION))
+    return os.path.expanduser(AUTH_LOCK if path == auth else path + ".lock")
+
+
+def lock_key(session_path):
+    """Эксклюзивный доступ к ключу до конца процесса.
+
+    Инвариант «один вход на аккаунт»: ключом пользуется один потребитель в
+    единицу времени. Второй одновременный коннект = та самая ситуация, из-за
+    которой Telegram убивает ключ навсегда (AuthKeyDuplicated).
+    Замок снимается автоматически при выходе процесса.
+    """
+    lock_path = _key_lock_path(session_path)
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        die("ключ занят другим потребителем (сторож или брокер) — второе "
+            "подключение запрещено: именно оно убивает вход")
+    return fd
