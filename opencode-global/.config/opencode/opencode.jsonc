@@ -175,14 +175,6 @@
       }
     },
     
-    "justwoker": {
-      "npm": "@ai-sdk/anthropic",
-      "name": "JustDoWork",
-      "options": { "baseURL": "http://127.0.0.1:8787/v1" },
-      "models": {
-        "claude-opus-4-8": { "name": "Claude Opus 4.8", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
-      }
-    },
     "local-deepseek": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "DeepSeek (local bridge)",
@@ -273,13 +265,6 @@
       }
     },
     
-    "justwoker": {
-      "package": "aisdk:@ai-sdk/anthropic",
-      "settings": { "baseURL": "http://127.0.0.1:8787/v1" },
-      "models": {
-        "claude-opus-4-8": { "name": "Claude Opus 4.8", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
-      }
-    },
     "local-deepseek": {
       "package": "aisdk:@ai-sdk/openai-compatible",
       "settings": { "baseURL": "http://127.0.0.1:8000/v1" },

@@ -50,7 +50,16 @@ def fetch_api(offline: str | None) -> dict:
         return json.loads(Path(offline).read_text(encoding="utf-8"))
     # models.dev отдаёт 403 на стандартный urllib-агент, нужен явный заголовок User-Agent
     req = urllib.request.Request(API_URL, headers={"User-Agent": "model-watch/1.0 (ecosys refresh daemon)"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    opener = urllib.request.build_opener()
+    proxy = (
+        os.environ.get("HTTPS_PROXY")
+        or os.environ.get("https_proxy")
+        or os.environ.get("HTTP_PROXY")
+        or os.environ.get("http_proxy")
+    )
+    if proxy:
+        opener.add_handler(urllib.request.ProxyHandler({"https": proxy, "http": proxy}))
+    with opener.open(req, timeout=60) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
