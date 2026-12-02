@@ -50,6 +50,13 @@ class _Me:
 class Message:
     """Минимальный слепок сообщения, достаточный для сборки строки журнала."""
 
+    async def get_sender(self):
+        """Как у Telethon: отправитель сообщения (иначе сторож не узнаёт владельца)."""
+        return self.sender
+
+    async def get_chat(self):
+        return None
+
     def __init__(self, row, out=False):
         self.id = row.get("id")
         self.text = row.get("text_preview") or ""
