@@ -42,6 +42,7 @@ SEND_COUNTER_PATH = os.path.join(HR_STATE_DIR, "send-counter.json")
 OBSERVED_SEND_WINDOW = 259200   # 3 суток — send / send_file
 OBSERVED_READ_WINDOW = 604800   # 7 суток — read
 SEND_LIMIT_PER_DAY = 15         # send + send_file в сутки на профиль hr
+HEALTH_INTERVAL = 300           # сек: сверка «в чате новое vs доставленное»
 JOURNAL_MAX_BYTES = 1 * 1024 * 1024   # ротация журнала наблюдений: 1 МБ
 JOURNAL_MAX_LINES = 20000       # или 20 000 строк
 JOURNAL_KEEP_LINES = 5000       # после ротации оставляем последний хвост
@@ -418,6 +419,8 @@ class Broker:
         self.entities = {}       # profile -> entity (int)
         self.by_chat = {}        # chat_id -> [profile, ...]
         self.subscribers = []    # список (profile, asyncio.Queue)
+        self.last_delivered = {}  # profile -> max доставленный id (health)
+        self._health_task = None
 
     # --- жизненный цикл --------------------------------------------------
     async def start(self):
@@ -467,8 +470,65 @@ class Broker:
                 for sub_profile, queue in list(self.subscribers):
                     if sub_profile == name:
                         queue.put_nowait(payload)
+                self.last_delivered[name] = max(
+                    self.last_delivered.get(name, 0), msg.id)
+
+        self._health_task = asyncio.create_task(self._health_loop())
+
+    # --- health: «connected, но событий нет» ≠ здоровье -------------------
+    async def _chat_tail(self, name, min_id=0, limit=1):
+        """Последние сообщения чата профиля по id, без read()/топиков:
+        live-события топик не фильтрует, health — тоже по всему чату."""
+        ent = self.entities.get(name)
+        if ent is None:
+            return []
+        msgs = []
+        async for m in self.client.iter_messages(ent, limit=limit,
+                                                 min_id=int(min_id)):
+            msgs.append(m)
+        return sorted(msgs, key=lambda x: x.id)
+
+    async def _health_loop(self):
+        while True:
+            await asyncio.sleep(HEALTH_INTERVAL)
+            try:
+                subscribed = {p for p, _ in self.subscribers}
+                for name in sorted(subscribed):
+                    if name not in self.entities:
+                        continue
+                    tail = await self._chat_tail(name, limit=1)
+                    if not tail:
+                        continue
+                    newest = tail[-1].id
+                    last = self.last_delivered.get(name, 0)
+                    if last == 0:
+                        # Базовая точка: историю до старта не догоняем
+                        # (догон при рестарте — через watch(min_id) сторожа).
+                        self.last_delivered[name] = newest
+                        continue
+                    if newest > last:
+                        print(f"tg-broker: HEALTH-WARNING {name}: в чате "
+                              f"id={newest}, доставлено до {last} — догон",
+                              flush=True)
+                        missed = await self._chat_tail(name, min_id=last,
+                                                       limit=100)
+                        for m in missed:
+                            prof = self.profiles[name]["def"]
+                            payload = {"event": "message", "profile": name,
+                                       "out": bool(getattr(m, "out", False)),
+                                       "row": _row(m, prof), "catchup": True}
+                            for sub_profile, queue in list(self.subscribers):
+                                if sub_profile == name:
+                                    queue.put_nowait(payload)
+                            self.last_delivered[name] = max(
+                                self.last_delivered.get(name, 0), m.id)
+            except Exception as exc:  # noqa: BLE001 — цикл не должен умирать
+                print(f"tg-broker: health-цикл ошибка {type(exc).__name__}: "
+                      f"{exc}", flush=True)
 
     async def close(self):
+        if self._health_task is not None:
+            self._health_task.cancel()
         if self.client:
             await self.client.disconnect()
 
@@ -843,7 +903,7 @@ class Broker:
         except Exception:  # noqa: BLE001 — счётчик вспомогательный
             pass
 
-    async def watch(self, writer, profile, target):
+    async def watch(self, writer, profile, target, min_id=0):
         prof = self._prof(profile)
         if prof.get("targeted"):
             # hr: нет привязанного чата — поток событий недоступен,
@@ -858,9 +918,40 @@ class Broker:
         self._entity(profile)
         queue: asyncio.Queue = asyncio.Queue()
         self.subscribers.append((profile, queue))
+        catchup_max = 0
         try:
+            # Догон пропущенного (инцидент 02.12: обрыв потока/рестарт давали
+            # тишину без ошибки — live-очередь сама gap не заполняет).
+            # Backlog идёт ДО live-цикла; live-дубли с id <= catchup_max
+            # отбрасываются ниже.
+            if int(min_id or 0) > 0:
+                try:
+                    backlog = await self.read(profile, target, limit=100,
+                                              min_id=int(min_id))
+                    for m in backlog.get("messages", []):
+                        mid = (m.get("row") or {}).get("id")
+                        if isinstance(mid, int):
+                            catchup_max = max(catchup_max, mid)
+                        item = {"event": "message", "profile": profile,
+                                "out": bool(m.get("out")),
+                                "row": m["row"], "catchup": True}
+                        writer.write((json.dumps(item, ensure_ascii=False)
+                                      + "\n").encode())
+                    await writer.drain()
+                except Exception as exc:  # noqa: BLE001
+                    # Догон не роняет watch: live продолжается, остаток
+                    # доберёт health-цикл; ошибка видна сторожу явно.
+                    writer.write((json.dumps(
+                        {"event": "catchup_error", "profile": profile,
+                         "error": repr(exc)}, ensure_ascii=False)
+                        + "\n").encode())
+                    await writer.drain()
             while True:
                 item = await queue.get()
+                if catchup_max:
+                    mid = (item.get("row") or {}).get("id")
+                    if isinstance(mid, int) and mid <= catchup_max:
+                        continue  # live-дубль уже доставленного backlog
                 writer.write((json.dumps(item, ensure_ascii=False) + "\n").encode())
                 await writer.drain()
         finally:
@@ -900,7 +991,8 @@ class Broker:
             elif op == "chat_info":
                 res = await self.chat_info(profile, req.get("target"))
             elif op == "watch":
-                await self.watch(writer, profile, req.get("target"))
+                await self.watch(writer, profile, req.get("target"),
+                                 req.get("min_id", 0))
                 return
             else:
                 res = {"ok": False, "error": f"неизвестная операция {op!r}"}
