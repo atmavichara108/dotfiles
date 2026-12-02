@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import time
+from unittest.mock import patch
 
 BIN = os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
                                    "scripts", ".local", "bin"))
@@ -505,6 +506,72 @@ def test_read_observed_older_than_7_days_refused(tmp_path):
     assert broker.client.resolved == []  # до сети не дошло
 
 
+def test_send_to_observed_exactly_3_days_ok(tmp_path):
+    """Адрес ровно 259200 с назад в журнале — проходит (граница включительно)."""
+    fixed_now = 1735689600  # фиксированная «текущая» точка: граница не рассинхронится
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    obs_path = tg_broker.OBSERVED_PATH
+    with patch.object(tg_broker.time, "time", return_value=fixed_now):
+        _write_observed(obs_path, [{
+            "ts": fixed_now - 259200,
+            "target": "exact_3days", "source": "msk_rabota", "kind": "message"}])
+        res = asyncio.run(call_handle(broker, {
+            "op": "send", "profile": "hr", "target": "exact_3days", "text": "в"}))
+    assert res["ok"] is True, res
+    assert "exact_3days" in broker.client.resolved
+
+
+def test_read_to_observed_exactly_7_days_ok(tmp_path):
+    """Адрес ровно 604800 с назад в журнале — read проходит (граница включительно)."""
+    fixed_now = 1735689600
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    obs_path = tg_broker.OBSERVED_PATH
+    with patch.object(tg_broker.time, "time", return_value=fixed_now):
+        _write_observed(obs_path, [{
+            "ts": fixed_now - 604800,
+            "target": "exact_7days", "source": "exact_7days", "kind": "message"}])
+        broker.client = LiveClient(senders=[StubSender(username="ExactAuthor")])
+        res = asyncio.run(call_handle(broker, {
+            "op": "read", "profile": "hr", "target": "exact_7days", "limit": 5}))
+    assert res["ok"] is True, res
+    assert res["count"] == 1
+    assert broker.client.resolved == ["exact_7days"]
+
+
+def test_send_to_observed_future_ts_refused(tmp_path):
+    """ts в будущем (ручная порча журнала) не проходит окно — отказ до сети."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    obs_path = tg_broker.OBSERVED_PATH
+    _write_observed(obs_path, [{
+        "ts": int(time.time()) + 3600,
+        "target": "from_future", "source": "from_future", "kind": "message"}])
+    res = asyncio.run(call_handle(broker, {
+        "op": "send", "profile": "hr", "target": "from_future", "text": "в"}))
+    assert res["ok"] is False
+    assert "не в белом списке" in res["error"]
+    assert broker.client.resolved == []  # до сети не дошло
+
+
+def test_journal_rotation_keeps_tail(tmp_path):
+    """При превышении 20 000 строк в журнале остаются последние 5000 + новая запись."""
+    obs_path = tg_broker.OBSERVED_PATH
+    with open(obs_path, "w", encoding="utf-8") as f:
+        for i in range(25000):
+            f.write(json.dumps({"ts": i, "target": f"t{i}",
+                                "source": "s", "kind": "message"}) + "\n")
+    tg_broker._append_jsonl(obs_path, [{"ts": int(time.time()),
+                                        "target": "last_one", "source": "s",
+                                        "kind": "message"}])
+    lines = open(obs_path, encoding="utf-8").readlines()
+    assert len(lines) == tg_broker.JOURNAL_KEEP_LINES + 1, len(lines)
+    assert json.loads(lines[-1])["target"] == "last_one"
+    assert (os.stat(obs_path).st_mode & 0o777) == 0o600, oct(
+        os.stat(obs_path).st_mode & 0o777)
+
+
 def test_send_daily_limit_15(tmp_path):
     """Обратный клапан: 15 отправок в сутки — ok, 16-я — отказ без сети."""
     tf = tmp_path / "targets.json"
@@ -528,22 +595,75 @@ def test_send_daily_limit_15(tmp_path):
     assert json.load(open(cnt_path, encoding="utf-8")).get(today) == 15
 
 
-def test_send_failure_does_not_move_counter(tmp_path):
-    """Неуспешная отправка счётчик не двигает."""
+def test_send_failure_returns_slot(tmp_path):
+    """Неуспешная отправка возвращает слот: 14 → 14, а не 15."""
     tf = tmp_path / "targets.json"
     broker = make_broker(tf, ["@msk_rabota"])
     cnt_path = tg_broker.SEND_COUNTER_PATH
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    with open(cnt_path, "w", encoding="utf-8") as f:
+        json.dump({today: 14}, f)
     broker.client.fail_entity = RuntimeError("сеть не доступна")
     res = asyncio.run(call_handle(broker, {
         "op": "send", "profile": "hr", "target": "@msk_rabota", "text": "в"}))
     assert res["ok"] is False
-    assert not os.path.exists(cnt_path), "счётчик не должен создан после неудачи"
+    assert json.load(open(cnt_path, encoding="utf-8")).get(today) == 14
+    # слот освобождён — следующая отправка проходит и счётчик становится 15
     broker.client = StubClient()
     res = asyncio.run(call_handle(broker, {
         "op": "send", "profile": "hr", "target": "@msk_rabota", "text": "в"}))
     assert res["ok"] is True, res
+    assert json.load(open(cnt_path, encoding="utf-8")).get(today) == 15
+
+
+def test_send_concurrent_at_limit_one_passes(tmp_path):
+    """Два параллельных send при счётчике 14: проходит ровно один, счётчик 15."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    cnt_path = tg_broker.SEND_COUNTER_PATH
     today = time.strftime("%Y-%m-%d", time.gmtime())
-    assert json.load(open(cnt_path, encoding="utf-8")).get(today) == 1
+    with open(cnt_path, "w", encoding="utf-8") as f:
+        json.dump({today: 14}, f)
+
+    async def one_send(i):
+        return await call_handle(broker, {
+            "op": "send", "profile": "hr", "target": "@msk_rabota",
+            "text": f"параллельно {i}"})
+
+    async def gather_sends():
+        return await asyncio.gather(one_send(1), one_send(2))
+
+    results = asyncio.run(gather_sends())
+    ok = [r for r in results if r.get("ok") is True]
+    refused = [r for r in results if r.get("ok") is not True]
+    assert len(ok) == 1, results
+    assert len(refused) == 1, results
+    assert "суточный лимит 15 отправок исчерпан" in refused[0]["error"]
+    assert json.load(open(cnt_path, encoding="utf-8")).get(today) == 15
+    # в сеть ушёл ровно один резолв
+    assert broker.client.resolved == ["msk_rabota"], broker.client.resolved
+
+
+def test_send_valve_unavailable_fail_closed(tmp_path):
+    """Каталог состояния недоступен — отказ до сети, клиент не вызывался."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    blocker = tmp_path / "hr-tg-blocker"
+    blocker.write_text("not a directory")  # там файл, а не каталог состояния
+    tg_broker.HR_STATE_DIR = str(blocker)
+    tg_broker.SEND_COUNTER_PATH = os.path.join(str(blocker),
+                                               "send-counter.json")
+    try:
+        res = asyncio.run(call_handle(broker, {
+            "op": "send", "profile": "hr", "target": "@msk_rabota", "text": "в"}))
+        assert res["ok"] is False, res
+        assert "клапан отправок недоступен" in res["error"], res
+        assert "отправка отклонена" in res["error"]
+        assert broker.client.resolved == []  # до сети не дошло
+    finally:
+        tg_broker.HR_STATE_DIR = os.path.expanduser("~/.local/state/hr-tg")
+        tg_broker.SEND_COUNTER_PATH = os.path.join(tg_broker.HR_STATE_DIR,
+                                                   "send-counter.json")
 
 
 def test_chat_info_whitelisted_ok(tmp_path):

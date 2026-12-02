@@ -42,6 +42,9 @@ SEND_COUNTER_PATH = os.path.join(HR_STATE_DIR, "send-counter.json")
 OBSERVED_SEND_WINDOW = 259200   # 3 суток — send / send_file
 OBSERVED_READ_WINDOW = 604800   # 7 суток — read
 SEND_LIMIT_PER_DAY = 15         # send + send_file в сутки на профиль hr
+JOURNAL_MAX_BYTES = 1 * 1024 * 1024   # ротация журнала наблюдений: 1 МБ
+JOURNAL_MAX_LINES = 20000       # или 20 000 строк
+JOURNAL_KEEP_LINES = 5000       # после ротации оставляем последний хвост
 
 
 def _expand(p):
@@ -72,17 +75,58 @@ def _session_inodes():
 
 
 def _ensure_hr_state_dir():
-    """Каталог состояния профиля hr: 0700, создаётся только при записи."""
+    """Каталог состояния профиля hr: 0700, создаётся только при записи.
+
+    OSError пробрасывается: клапан отправок при недоступности состояния
+    закрывает отправку (fail-closed), наблюдение journals — лучшие усилия.
+    """
     try:
         os.makedirs(HR_STATE_DIR, mode=0o700, exist_ok=True)
         os.chmod(HR_STATE_DIR, 0o700)
-    except OSError:  # noqa: BLE001 — состояние вспомогательное
+    except OSError:  # noqa: BLE001
+        raise
+
+
+def _rotate_jsonl(path):
+    """Оставить последние JOURNAL_KEEP_LINES строк атомарно.
+
+    Запись во временный файл + os.replace, права 0600 — без библиотек.
+    """
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    if len(lines) <= JOURNAL_KEEP_LINES:
+        return
+    keep = lines[-JOURNAL_KEEP_LINES:]
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        f.writelines(keep)
+    os.replace(tmp_path, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
         pass
 
 
 def _append_jsonl(path, records):
-    """Append-only журнал: каждая запись — отдельная строка JSON, файл 0600."""
+    """Append-only журнал: каждая запись — отдельная строка JSON, файл 0600.
+
+    Ротация: при превышении JOURNAL_MAX_BYTES или JOURNAL_MAX_LINES
+    оставляем последние JOURNAL_KEEP_LINES строк — атомарно, права 0600.
+    Ротация не ложит запись: при ошибке пишем как есть.
+    """
     _ensure_hr_state_dir()
+    try:
+        if os.path.exists(path):
+            st = os.stat(path)
+            if st.st_size > JOURNAL_MAX_BYTES:
+                _rotate_jsonl(path)
+            else:
+                with open(path, encoding="utf-8") as f:
+                    n_lines = sum(1 for _ in f)
+                if n_lines > JOURNAL_MAX_LINES:
+                    _rotate_jsonl(path)
+    except OSError:  # noqa: BLE001 — ротация вспомогательная
+        pass
     with open(path, "a", encoding="utf-8") as f:
         for rec in records:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -226,6 +270,133 @@ def _entities_from_dicts(items):
     return out or None
 
 
+def _send_lock_path():
+    """Lock-файл клапана лежит рядом со счётчиком (в тестах — во временном dir)."""
+    return os.path.join(os.path.dirname(SEND_COUNTER_PATH), "send.lock")
+
+
+def _read_send_counter_file():
+    """Прочитать счётчик отправок. OSError и битый JSON пробрасываются."""
+    with open(SEND_COUNTER_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    return data if isinstance(data, dict) else {}
+
+
+def _write_send_counter_file(data):
+    """Записать счётчик атомарно (tmp + os.replace, 0600). OSError пробрасывается."""
+    _ensure_hr_state_dir()
+    tmp_path = SEND_COUNTER_PATH + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp_path, SEND_COUNTER_PATH)
+    try:
+        os.chmod(SEND_COUNTER_PATH, 0o600)
+    except OSError:
+        pass
+
+
+def _reserve_send_slot():
+    """Зарезервировать слот суточного лимита отправок атомарно до сети.
+
+    Под fcntl.flock на отдельный lock-файл в каталоге состояния: читает
+    счётчик, проверяет < SEND_LIMIT_PER_DAY, пишет +1, снимает блокировку.
+    При недоступности каталога/счётчика или исчерпанном лимите —
+    ValueError: отправка отклоняется до сети (fail-closed).
+    """
+    try:
+        _ensure_hr_state_dir()
+    except OSError as exc:
+        raise ValueError(
+            f"клапан отправок недоступен: каталог состояния недоступен "
+            f"({exc}) — отправка отклонена")
+    lock_fd = None
+    try:
+        lock_fd = os.open(_send_lock_path(),
+                          os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError as exc:
+        raise ValueError(
+            f"клапан отправок недоступен: не открыть блокировку "
+            f"({exc}) — отправка отклонена")
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        try:
+            data = _read_send_counter_file()
+        except FileNotFoundError:
+            data = {}  # счётчика ещё нет — начинаем с нуля
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                f"клапан отправок недоступен: не прочитать счётчик "
+                f"({exc}) — отправка отклонена")
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        try:
+            value = int(data.get(today, 0))
+        except (TypeError, ValueError):
+            value = 0
+        if value >= SEND_LIMIT_PER_DAY:
+            raise ValueError(
+                f"суточный лимит {SEND_LIMIT_PER_DAY} отправок исчерпан")
+        data[today] = value + 1
+        try:
+            _write_send_counter_file(data)
+        except OSError as exc:
+            raise ValueError(
+                f"клапан отправок недоступен: не записать счётчик "
+                f"({exc}) — отправка отклонена")
+        return True
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(lock_fd)
+
+
+def _release_send_slot():
+    """Вернуть слот назад (декремент под той же блокировкой) после неудачи.
+
+    Неуспешная отправка не съедает квоту. Ошибки учёта — лучшие усилия.
+    """
+    try:
+        _ensure_hr_state_dir()
+    except OSError:
+        return
+    lock_fd = None
+    try:
+        lock_fd = os.open(_send_lock_path(),
+                          os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        try:
+            data = _read_send_counter_file()
+        except FileNotFoundError:
+            return  # счётчика нет — возвращать нечего
+        except (OSError, ValueError):
+            return
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+        try:
+            value = int(data.get(today, 0))
+        except (TypeError, ValueError):
+            value = 0
+        if value > 0:
+            data[today] = value - 1
+            if data[today] <= 0:
+                data.pop(today, None)
+            try:
+                _write_send_counter_file(data)
+            except OSError:
+                pass
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(lock_fd)
+
+
 class Broker:
     def __init__(self):
         self.profiles = {}
@@ -348,7 +519,7 @@ class Broker:
                 ts = float(rec.get("ts", 0))
             except (TypeError, ValueError):
                 continue
-            if ts >= cutoff:
+            if cutoff <= ts <= now:  # будущий ts (ручная порча журнала) не проходит окно
                 t = rec.get("target")
                 if t is not None:
                     out.add(str(t))
@@ -464,14 +635,10 @@ class Broker:
     async def send(self, profile, target, text, entities=None, reply_to=None):
         prof = self._prof(profile)
         if prof.get("targeted"):
-            target_norm = self._require_target(
-                prof, target, window=OBSERVED_SEND_WINDOW)
-            self._check_send_limit()  # обратный клапан: до сети не ходим
-            ent = await self._resolve_entity(profile, target_norm)
-            topic = None
-        else:
-            topic = self._check_topic(prof, target, for_send=True)
-            ent = self._entity(profile)
+            return await self._send_targeted(
+                prof, profile, target, text, entities, reply_to)
+        topic = self._check_topic(prof, target, for_send=True)
+        ent = self._entity(profile)
         if not (text or "").strip():
             raise ValueError("пустой текст — нечего отправлять")
         objs = _entities_from_dicts(entities)
@@ -484,17 +651,33 @@ class Broker:
         return {"ok": True, "id": sent.id,
                 "topic": topic, "target": target if prof.get("targeted") else None}
 
+    async def _send_targeted(self, prof, profile, target, text, entities,
+                             reply_to):
+        """send для целевого профиля hr: слот клапана резервируется до сети."""
+        if not (text or "").strip():
+            raise ValueError("пустой текст — нечего отправлять")
+        target_norm = self._require_target(
+            prof, target, window=OBSERVED_SEND_WINDOW)
+        _reserve_send_slot()  # слот занят (+1) до любого обращения в сеть
+        try:
+            ent = await self._resolve_entity(profile, target_norm)
+            objs = _entities_from_dicts(entities)
+            sent = await self.client.send_message(ent, text, reply_to=reply_to,
+                                                  parse_mode=None,
+                                                  formatting_entities=objs)
+        except Exception:
+            _release_send_slot()  # неудача возвращает слот в квоту
+            raise
+        return {"ok": True, "id": sent.id, "topic": None,
+                "target": target if prof.get("targeted") else None}
+
     async def send_file(self, profile, target, path, caption=None):
         prof = self._prof(profile)
         if prof.get("targeted"):
-            target_norm = self._require_target(
-                prof, target, window=OBSERVED_SEND_WINDOW)
-            self._check_send_limit()  # обратный клапан: до сети не ходим
-            ent = await self._resolve_entity(profile, target_norm)
-            topic = None
-        else:
-            topic = self._check_topic(prof, target, for_send=True)
-            ent = self._entity(profile)
+            return await self._send_file_targeted(
+                prof, profile, target, path, caption)
+        topic = self._check_topic(prof, target, for_send=True)
+        ent = self._entity(profile)
         if path is None:
             raise ValueError("путь к файлу не передан (path)")
         path = os.path.expanduser(str(path))
@@ -533,6 +716,52 @@ class Broker:
         return {"ok": True, "id": getattr(sent, "id", None),
                 "file": name, "size": size,
                 "topic": topic, "target": target if prof.get("targeted") else None}
+
+    async def _send_file_targeted(self, prof, profile, target, path, caption):
+        """send_file для целевого профиля hr: слот клапана резервируется до сети."""
+        target_norm = self._require_target(
+            prof, target, window=OBSERVED_SEND_WINDOW)
+        _reserve_send_slot()  # слот занят (+1) до работы с файлом и сетью
+        try:
+            ent = await self._resolve_entity(profile, target_norm)
+            path = os.path.expanduser(str(path))
+            if not os.path.isabs(path):
+                raise ValueError(f"путь к файлу должен быть абсолютным: {path!r}")
+            if os.path.islink(path):
+                raise ValueError(
+                    f"отказ: symlink не допускается как путь к файлу: {path!r}")
+            real = os.path.realpath(path)
+            if real != path:
+                raise ValueError(
+                    f"отказ: путь содержит symlink или «..»: {path!r}")
+            forbidden = (
+                os.path.expanduser("~/.local/state/tg-auth"),
+                os.path.expanduser("~/.secrets"),
+                os.path.expanduser("~/.ssh"),
+                os.path.expanduser("~/.gnupg"),
+                "/proc", "/sys", "/dev", "/run", "/etc",
+            )
+            for root in forbidden:
+                if real == root or real.startswith(root + os.sep):
+                    raise ValueError(
+                        f"отказ: путь в запрещённом корне {root}: {real!r}")
+            try:
+                st = os.stat(real, follow_symlinks=False)
+            except FileNotFoundError:
+                raise ValueError(f"файл не существует: {path!r}")
+            if not stat.S_ISREG(st.st_mode):
+                raise ValueError(f"путь не обычный файл: {path!r}")
+            if (st.st_dev, st.st_ino) in _session_inodes():
+                raise ValueError("файл сессии отправлять нельзя")
+            name = os.path.basename(real)
+            size = st.st_size
+            sent = await self.client.send_file(ent, path, caption=caption)
+        except Exception:
+            _release_send_slot()  # любая неудача — слот назад в квоту
+            raise
+        return {"ok": True, "id": getattr(sent, "id", None),
+                "file": name, "size": size, "topic": None,
+                "target": target if prof.get("targeted") else None}
 
     async def chat_info(self, profile, target):
         """Информация о чате: только для целей из белого списка профиля hr.
@@ -601,47 +830,16 @@ class Broker:
     def _today_utc(self):
         return time.strftime("%Y-%m-%d", time.gmtime())
 
-    def _read_send_counter(self):
-        try:
-            with open(SEND_COUNTER_PATH, encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:  # noqa: BLE001 — битой файл считаем пустым
-            return {}
-        return data if isinstance(data, dict) else {}
-
-    def _write_send_counter(self, data):
-        _ensure_hr_state_dir()
-        tmp_path = SEND_COUNTER_PATH + ".tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp_path, SEND_COUNTER_PATH)
-        try:
-            os.chmod(SEND_COUNTER_PATH, 0o600)
-        except OSError:
-            pass
-
-    def _check_send_limit(self):
-        """Отказ, если суточный лимит send+send_file уже исчерпан.
-
-        Проверка до сети: при превышении резолв сущности не вызывается.
-        """
-        data = self._read_send_counter()
-        today = self._today_utc()
-        try:
-            value = int(data.get(today, 0))
-        except (TypeError, ValueError):
-            value = 0
-        if value >= SEND_LIMIT_PER_DAY:
-            raise ValueError(
-                f"суточный лимит {SEND_LIMIT_PER_DAY} отправок исчерпан")
-
     def _inc_send_counter(self):
-        """Увеличить счётчик отправок — только после успешной отправки."""
+        """Увеличить счётчик отправок — только после успешной отправки.
+
+        Не-целевые профили: счётчик вспомогательный, ошибки учёта глотаются.
+        """
         try:
-            data = self._read_send_counter()
+            data = _read_send_counter_file()
             today = self._today_utc()
             data[today] = int(data.get(today, 0)) + 1
-            self._write_send_counter(data)
+            _write_send_counter_file(data)
         except Exception:  # noqa: BLE001 — счётчик вспомогательный
             pass
 
