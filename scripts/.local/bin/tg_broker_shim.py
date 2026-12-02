@@ -12,6 +12,7 @@ iter_messages, add_event_handler, get_entity), внутри — запросы �
 """
 import asyncio
 import datetime as _dt
+import sys
 import threading
 
 
@@ -59,6 +60,7 @@ class Message:
 
     def __init__(self, row, out=False):
         self.id = row.get("id")
+        self.chat_id = row.get("chat_id")
         self.text = row.get("text_preview") or ""
         self.raw_text = self.text
         iso = row.get("date") or ""
@@ -74,6 +76,64 @@ class Message:
         self.photo = None
         self.document = None
         self.media = None
+
+
+class _Event:
+    """Обёртка shim-сообщения под Telethon-событие (events.NewMessage.Event).
+
+    Поддерживает обе конвенции сторожей:
+      * forks (portal/serp/dv/trademind, tg-watch): m = event.message —
+        поле message есть;
+      * tg-guard: handle(m) с прямым m.id / m.text / m.media / m.get_sender()
+        — недостающие атрибуты делегируются обёрнутому Message через
+        __getattr__.
+
+    chat_id берётся из сообщения/строки события, если доступен; иначе None
+    (шим работает в scope одного чата профиля, реальный chat_id нижнего
+    уровня здесь не известен).
+
+    Сырой Message не подходит ни для одной конвенции: у него нет поля
+    message, AttributeError падал в try/except насоса
+    (tg_broker_shim.py:278-279 до фикса) и событие бесследно терялось;
+    доставлялся только 20-с досмотром sync_portal (wake=catchup).
+    """
+
+    __slots__ = ("message", "id", "chat_id", "is_private", "out")
+
+    def __init__(self, msg):
+        self.message = msg
+        self.id = getattr(msg, "id", None)
+        self.chat_id = getattr(msg, "chat_id", None)
+        self.is_private = False
+        self.out = getattr(msg, "out", False)
+
+    def __getattr__(self, name):
+        """Делегирование неизвестных атрибутов обёрнутому сообщению.
+
+        Позволяет стилю tg-guard (handle(m) с прямым m.id/m.text/m.media/
+        m.get_sender()) работать на одном и том же объекте события.
+        """
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self.message, name)
+
+
+def _log_handler_error(handler, msg_id, exc):
+    """Сбой обработчика в stderr: id сообщения + тип ошибки. Не глушим."""
+    sys.stderr.write(
+        "tg-shim: handler %r failed on msg id=%s: %s: %s\n"
+        % (getattr(handler, "__name__", handler), msg_id,
+           type(exc).__name__, exc))
+
+
+def _on_handler_done(fut, handler, msg_id):
+    """Done-обратный вызов насоса: исключение корутины-обработчика — в stderr."""
+    try:
+        exc = fut.exception()
+    except asyncio.CancelledError:  # noqa: BLE001
+        return
+    if exc is not None:
+        _log_handler_error(handler, msg_id, exc)
 
 
 class _Entity:
@@ -231,11 +291,19 @@ class BrokerClient:
                                 profile=prof, target=target if target else "chat"):
                             row = ev.get("row") or {}
                             msg = Message(row, bool(ev.get("out")))
+                            mid = getattr(msg, "id", "?")
                             for h in list(self._handlers):
-                                res = h(msg)
+                                try:
+                                    res = h(_Event(msg))
+                                except Exception as exc:  # не глушим сбой обработчика
+                                    _log_handler_error(h, mid, exc)
+                                    continue
                                 if asyncio.iscoroutine(res):
-                                    asyncio.run_coroutine_threadsafe(res, loop)
-                    except Exception:  # noqa: BLE001
+                                    fut = asyncio.run_coroutine_threadsafe(res, loop)
+                                    fut.add_done_callback(
+                                        lambda f, _h=h, _mid=mid:
+                                        _on_handler_done(f, _h, _mid))
+                    except Exception:  # брокер недоступен — пауза и ретрай, как было
                         pass
                     _time.sleep(2)
 

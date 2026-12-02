@@ -126,10 +126,28 @@ def main(argv):
         argv = argv[:i]
     pids = providers()
     if not pids:
-        print("probe-rotator: нет провайдеров в конфиге — нечего зондировать")
+        # Пустой конфиг — штатное состояние после вывода провайдеров: пишем
+        # пустой снимок и перезаписываем latest.json, иначе stale-запись
+        # выведенного провайдера замирает навсегда и выглядит как живой
+        # инцидент (дефект найден УАС 2026-12-02, repro: пустой конфиг +
+        # старый latest.json от предыдущего запуска).
+        ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        payload = {"ts": ts, "providers": [],
+                   "summary": {"total": 0, "active": 0}}
+        os.makedirs(OUT_DIR, exist_ok=True)
+        path = os.path.join(OUT_DIR, f"probe-{ts}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        with open(os.path.join(OUT_DIR, "latest.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        print("probe-rotator: нет провайдеров в конфиге — записан пустой снимок")
         return 0
     if only:
         pids = [p for p in pids if p in only]
+        if not pids:
+            print("probe-rotator: --only не соответствует ни одному провайдеру")
+            return 0
     ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     ts_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     rows = [probe(pid) for pid in pids]

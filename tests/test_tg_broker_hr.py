@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Юнит-тесты профиля hr в tg-broker (без живого Telegram).
+
+Проверяется контракт: белый список targets.json (читается на каждый запрос),
+обязательный target для hr, операция send_file, отказ без сети для чужих адресов.
+
+Запуск:
+    python3 -m pytest tests/test_tg_broker_hr.py -q
+    python3 tests/test_tg_broker_hr.py
+"""
+import asyncio
+import importlib.util
+import json
+import os
+import sys
+
+BIN = os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
+                                   "scripts", ".local", "bin"))
+sys.path.insert(0, BIN)
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+tg_profile = load_module("tg_profile", os.path.join(BIN, "tg_profile.py"))
+tg_broker = load_module("tg_broker", os.path.join(BIN, "tg-broker.py"))
+Broker = tg_broker.Broker
+
+
+class StubEnt:
+    def __init__(self, target):
+        self.id = abs(hash(str(target))) % 1000000 + 1000000
+        self.title = str(target)
+        self.username = str(target).lstrip("@")
+
+
+class StubSent:
+    def __init__(self, mid):
+        self.id = mid
+
+
+class StubMsg:
+    def __init__(self, mid, text="hello", out=False):
+        self.id = mid
+        self.text = text
+        self.raw_text = text
+        self.date = None
+        self.out = out
+        self.sender = None
+        self.sender_id = None
+        self.reply_to = None
+        self.document = None
+        self.photo = None
+
+
+class StubClient:
+    """Подмена Telethon-клиента: фиксирует обращения, не ходит в сеть."""
+    def __init__(self):
+        self.resolved = []      # цели, по которым был get_entity (сеть)
+        self.sent = []          # (ent, text, kwargs)
+        self.sent_files = []    # (path, caption)
+        self.iterated = []      # iter_messages вызовы
+        self.fail_entity = None
+
+    async def get_entity(self, target):
+        self.resolved.append(target)
+        if self.fail_entity:
+            raise self.fail_entity
+        return StubEnt(target)
+
+    async def iter_messages(self, ent, limit=None, min_id=0, **kwargs):
+        self.iterated.append((ent, limit, min_id))
+        yield StubMsg(1)
+
+    async def send_message(self, ent, text, **kwargs):
+        self.sent.append((ent, text, kwargs))
+        return StubSent(42)
+
+    async def send_file(self, ent, path, caption=None):
+        self.sent_files.append((path, caption))
+        return StubSent(7)
+
+
+async def call_handle(broker, req):
+    """Прогнать запрос через broker.handle и вернуть ответ как dict."""
+    buf = bytearray()
+
+    class W:
+        def write(self, data):
+            buf.extend(data)
+
+        async def drain(self):
+            pass
+
+        def close(self):
+            pass
+
+    class R:
+        async def readline(self):
+            return (json.dumps(req) + "\n").encode()
+
+    await broker.handle(R(), W())
+    return json.loads(bytes(buf))
+
+
+def make_broker(targets_file, targets):
+    broker = Broker()                      # конструктор: без сети, без сессии
+    broker.profiles["hr"]["def"]["targets_file"] = str(targets_file)
+    with open(targets_file, "w", encoding="utf-8") as f:
+        json.dump({"targets": targets}, f)
+    broker.client = StubClient()
+    return broker
+
+
+def test_construct_no_hr_entity():
+    """Брокер стартует с профилем hr без чата в env — не падает, hr нет в entities."""
+    broker = Broker()
+    assert "hr" not in broker.entities
+    assert broker.profiles["hr"]["def"]["targeted"] is True
+    assert broker.profiles["hr"]["def"]["chat_scope"] is True
+    assert broker.profiles["hr"]["def"]["allow_dm"] is True
+
+
+def test_read_whitelisted_username_ok(tmp_path):
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota", "1234567890"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "hr", "target": "@msk_rabota", "limit": 5}))
+    assert res["ok"] is True, res
+    assert res["count"] == 1
+    assert res["messages"][0]["text"] == "hello"
+    # резолв сущности по сети произошёл только после белого списка
+    assert "@msk_rabota" in broker.client.resolved or "msk_rabota" in broker.client.resolved
+
+
+def test_read_whitelisted_numeric_id_ok(tmp_path):
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["1234567890"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "hr", "target": "1234567890", "limit": 5}))
+    assert res["ok"] is True, res
+    assert 1234567890 in broker.client.resolved
+
+
+def test_read_foreign_username_refused_no_network(tmp_path):
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "hr", "target": "@chuzhoy"}))
+    assert res["ok"] is False
+    assert "не в белом списке" in res["error"]
+    assert broker.client.resolved == []  # без обращения к сети
+
+
+def test_read_foreign_id_refused_no_network(tmp_path):
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "hr", "target": "999999999"}))
+    assert res["ok"] is False
+    assert "не в белом списке" in res["error"]
+    assert broker.client.resolved == []
+
+
+def test_read_missing_target_refused(tmp_path):
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "hr"}))  # нет target
+    assert res["ok"] is False
+    assert "обязательна" in res["error"]
+    assert broker.client.resolved == []
+
+
+def test_send_hr_requires_target(tmp_path):
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "send", "profile": "hr", "target": "@msk_rabota", "text": "в"}))
+    assert res["ok"] is True, res
+    assert res["target"] == "@msk_rabota"
+    assert len(broker.client.sent) == 1
+
+
+def test_send_file_missing_path_refused(tmp_path):
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "send_file", "profile": "hr", "target": "@msk_rabota",
+        "path": "/tmp/opencode/does-not-exist-xyz.bin"}))
+    assert res["ok"] is False
+    assert "не существует" in res["error"]
+    # цель была в белом списке, поэтому резолв сущности (сеть) допустим;
+    # отказ без сети гарантирован только для не-белых адресов (см. иные тесты)
+
+
+def test_send_file_relative_path_refused(tmp_path):
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "send_file", "profile": "hr", "target": "@msk_rabota",
+        "path": "relative/file.bin"}))
+    assert res["ok"] is False
+    assert "абсолютным" in res["error"]
+
+
+def test_send_file_ok_returns_name_and_size(tmp_path):
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    p = tmp_path / "resume.pdf"
+    content = b"%PDF-1.4 stub content"
+    p.write_bytes(content)
+    res = asyncio.run(call_handle(broker, {
+        "op": "send_file", "profile": "hr", "target": "@msk_rabota",
+        "path": str(p), "caption": "резюме"}))
+    assert res["ok"] is True, res
+    assert res["file"] == "resume.pdf"
+    assert res["size"] == len(content)
+    assert len(broker.client.sent_files) == 1
+    assert broker.client.sent_files[0][1] == "резюме"
+
+
+def test_targets_file_reread_each_request(tmp_path):
+    """Правка файла действует без рестарта службы."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "hr", "target": "@newfeed"}))
+    assert res["ok"] is False
+    with open(tf, "w", encoding="utf-8") as f:
+        json.dump({"targets": ["@msk_rabota", "@newfeed"]}, f)
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "hr", "target": "@newfeed"}))
+    assert res["ok"] is True, res
+
+
+def test_old_profile_not_whitelisted(tmp_path):
+    """Старые профили (ssa) — без целевого белого списка, старый режим."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    broker.client = StubClient()
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "ssa", "target": 33, "limit": 3}))
+    assert "обязательна" not in str(res)
+    assert "белом списке" not in str(res)
+
+
+if __name__ == "__main__":
+    import inspect
+    import pathlib
+    import tempfile
+    import traceback
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    passed = failed = 0
+    for fn in fns:
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                os.environ.pop("TG_PROFILE", None)
+                sig = inspect.signature(fn)
+                if len(sig.parameters) >= 1:
+                    fn(pathlib.Path(td))
+                else:
+                    fn()
+            passed += 1
+            print(f"PASS {fn.__name__}")
+        except Exception:
+            failed += 1
+            print(f"FAIL {fn.__name__}")
+            traceback.print_exc()
+    print(f"\n{passed} passed, {failed} failed")
+    sys.exit(1 if failed else 0)
