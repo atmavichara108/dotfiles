@@ -1,0 +1,17 @@
+[Unit]
+Description=tg-broker — единственный владелец ключа Telegram (один вход на аккаунт)
+Documentation=file:///home/rudra/dotfiles/scripts/.local/bin/tg-broker.py
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/rudra
+ExecStart=/usr/bin/python3 %h/dotfiles/scripts/.local/bin/tg-broker.py
+Restart=on-failure
+RestartSec=20
+# Ключ держит только один процесс; второй потребитель запрещён (иначе Telegram
+# убивает вход навсегда — AuthKeyDuplicated).
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
