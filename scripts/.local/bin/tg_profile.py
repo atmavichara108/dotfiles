@@ -246,7 +246,15 @@ def parse_proxy(url):
         return None
     scheme, _, rest = url.partition("://")
     host, _, port = rest.partition(":")
-    return (scheme or "socks5", host, int(port or "1080"))
+    if not port:
+        die(f"TG_PROXY {url!r}: порт не указан — ожидается host:port")
+    try:
+        port_num = int(port)
+    except ValueError:
+        die(f"TG_PROXY {url!r}: неверный порт '{port}' — ожидается число")
+    if not (0 < port_num <= 65535):
+        die(f"TG_PROXY {url!r}: порт вне диапазона 1..65535: {port_num}")
+    return (scheme or "socks5", host, port_num)
 
 
 def _key_lock_path(session_path):
