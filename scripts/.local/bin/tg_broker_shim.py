@@ -12,6 +12,7 @@ iter_messages, add_event_handler, get_entity), внутри — запросы �
 """
 import asyncio
 import datetime as _dt
+import sys
 import threading
 
 
@@ -74,6 +75,48 @@ class Message:
         self.photo = None
         self.document = None
         self.media = None
+
+
+class _Event:
+    """Обёртка shim-сообщения под Telethon-событие (events.NewMessage.Event).
+
+    Сторожи поздорены под Telethon: делают m = event.message и читают
+    event.id / event.chat_id / event.is_private. Сырой Message им не
+    подходит — у него нет поля message; AttributeError падал в
+    try/except насоса (tg_broker_shim.py:238-239 до фикса) и событие
+    бесследно терялось; доставлялся только 20-с досмотром sync_portal
+    (wake=catchup).
+    """
+
+    __slots__ = ("message", "id", "chat_id", "is_private", "out")
+
+    def __init__(self, msg):
+        self.message = msg
+        self.id = getattr(msg, "id", None)
+        # Шим работает в scope одного чата (профиль); реальный chat_id
+        # lower-level неизвестен на этом слое, храним атрибут для совместимости
+        # с API сторожей.
+        self.chat_id = None
+        self.is_private = False
+        self.out = getattr(msg, "out", False)
+
+
+def _log_handler_error(handler, msg_id, exc):
+    """Сбой обработчика в stderr: id сообщения + тип ошибки. Не глушим."""
+    sys.stderr.write(
+        "tg-shim: handler %r failed on msg id=%s: %s: %s\n"
+        % (getattr(handler, "__name__", handler), msg_id,
+           type(exc).__name__, exc))
+
+
+def _on_handler_done(fut, handler, msg_id):
+    """Done-обратный вызов насоса: исключение корутины-обработчика — в stderr."""
+    try:
+        exc = fut.exception()
+    except asyncio.CancelledError:  # noqa: BLE001
+        return
+    if exc is not None:
+        _log_handler_error(handler, msg_id, exc)
 
 
 class _Entity:
@@ -231,11 +274,19 @@ class BrokerClient:
                                 profile=prof, target=target if target else "chat"):
                             row = ev.get("row") or {}
                             msg = Message(row, bool(ev.get("out")))
+                            mid = getattr(msg, "id", "?")
                             for h in list(self._handlers):
-                                res = h(msg)
+                                try:
+                                    res = h(_Event(msg))
+                                except Exception as exc:  # не глушим сбой обработчика
+                                    _log_handler_error(h, mid, exc)
+                                    continue
                                 if asyncio.iscoroutine(res):
-                                    asyncio.run_coroutine_threadsafe(res, loop)
-                    except Exception:  # noqa: BLE001
+                                    fut = asyncio.run_coroutine_threadsafe(res, loop)
+                                    fut.add_done_callback(
+                                        lambda f, _h=h, _mid=mid:
+                                        _on_handler_done(f, _h, _mid))
+                    except Exception:  # брокер недоступен — пауза и ретрай, как было
                         pass
                     _time.sleep(2)
 
