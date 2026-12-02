@@ -14,7 +14,7 @@ ExecStart=/home/rudra/.local/share/newapi/new-api --port 3001 --log-dir /home/ru
 Environment=TRUSTED_PROXIES=none
 Environment=HTTP_PROXY=http://127.0.0.1:10809
 Environment=HTTPS_PROXY=http://127.0.0.1:10809
-Environment=NO_PROXY=localhost,127.0.0.1,::1
+Environment=NO_PROXY=localhost,127.0.0.1,::1,.local
 IPAddressDeny=any
 IPAddressAllow=localhost
 Restart=always
