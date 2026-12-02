@@ -32,6 +32,23 @@ def _load_last_id(profile):
         return 0
 
 
+def _init_last_id(bc, profile, target, last_id):
+    """Инициализация позиции при первом старте (state-файла нет): текущий
+    максимум чата через read(limit=1). Без неё разрыв до первого события
+    уходит live-only — дефект пробы 2 (ЦУ 03.12). Ошибка → 0: позиция
+    запишется первым живым событием."""
+    if last_id:
+        return last_id
+    try:
+        res = bc.call("read", profile=profile, target=target, limit=1)
+        msgs = res.get("messages") or []
+        if msgs:
+            return max(int(m.get("id", 0)) for m in msgs)
+    except Exception:  # noqa: BLE001 — брокер/сеть недоступны
+        pass
+    return 0
+
+
 def _save_last_id(profile, last_id):
     """Атомарно (tmp+replace), файл 0600. Ошибка не фатальна: потеря =
     повторный догон при следующем watch, а не потеря событий."""
@@ -318,6 +335,12 @@ class BrokerClient:
                 # брокера); брокер отдаёт пропущенное с catchup:true, затем live.
                 import time as _time
                 last_id = _load_last_id(prof)
+                if last_id == 0:
+                    last_id = _init_last_id(self._bc, prof,
+                                            target if target else "chat",
+                                            last_id)
+                    if last_id:
+                        _save_last_id(prof, last_id)
                 while True:
                     try:
                         for ev in self._bc.watch(

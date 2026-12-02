@@ -192,6 +192,35 @@ def test_health_detects_gap_and_catches_up(broker_mod):
     assert b.last_delivered["ssa"] == 105
 
 
+def test_shim_init_last_id_reads_chat_max(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    shim = _load("tg_broker_shim_test2", os.path.join(BIN, "tg_broker_shim.py"))
+
+    class _BC:
+        def __init__(self):
+            self.calls = []
+
+        def call(self, op, **kw):
+            self.calls.append((op, kw))
+            return {"ok": True, "messages": [
+                {"id": 240}, {"id": 249}]}
+
+    bc = _BC()
+    # нет state → читает максимум чата
+    assert shim._init_last_id(bc, "serp", 186, 0) == 249
+    assert bc.calls[0][0] == "read"
+    assert bc.calls[0][1]["limit"] == 1
+    # позиция уже есть → сети нет вовсе
+    assert shim._init_last_id(bc, "serp", 186, 249) == 249
+    assert len(bc.calls) == 1
+
+    class _Dead:
+        def call(self, op, **kw):
+            raise RuntimeError("broker down")
+
+    assert shim._init_last_id(_Dead(), "serp", 186, 0) == 0
+
+
 def test_shim_state_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     shim = _load("tg_broker_shim_test", os.path.join(BIN, "tg_broker_shim.py"))
