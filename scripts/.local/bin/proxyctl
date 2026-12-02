@@ -15,6 +15,12 @@ MODE_DIR="${HOME}/.config/proxyctl"
 MODE_FILE="${MODE_DIR}/mode"
 TOR_PROXY="socks5://127.0.0.1:9050"
 HAPP_PROXY="socks5h://127.0.0.1:10808"
+# HTTP-порт Happ: не-shell процессы (systemd user services, GUI) читают
+# environment.d, а socks (ALL_PROXY) многие не понимают (Bun/OpenCode — 451
+# у nvidia в opencode-serve, УАС 02.12). В happ-режиме пишем и http-переменные;
+# в tor — НЕТ (у Tor нет http-порта, иначе процессы пойдут в мёртвый прокси).
+HAPP_HTTP="http://127.0.0.1:10809"
+NO_PROXY_VALUE="localhost,127.0.0.1,::1,.local"
 
 # ── port check helper ─────────────────────────────────────
 
@@ -56,12 +62,20 @@ write_mode() {
 
 set_env() {
     local value="$1"
+    local http_value="${2:-}"
     mkdir -p "$(dirname "$PROXY_CONF")"
     cat > "$PROXY_CONF" <<-ENDFILE
 		# Systemd user environment proxy configuration
 		# Managed by proxyctl — do not edit manually
 		ALL_PROXY=${value}
 		ENDFILE
+    if [ -n "$http_value" ]; then
+        cat >> "$PROXY_CONF" <<-ENDFILE
+		HTTP_PROXY=${http_value}
+		HTTPS_PROXY=${http_value}
+		NO_PROXY=${NO_PROXY_VALUE}
+		ENDFILE
+    fi
     # Попытка systemctl --user set-environment (не фатально)
     if command -v systemctl &>/dev/null; then
         if [ -n "$value" ]; then
@@ -71,6 +85,17 @@ set_env() {
             systemctl --user unset-environment ALL_PROXY 2>/dev/null || \
                 echo "⚠️  systemctl --user unset-environment не удался (продолжаю)" >&2
         fi
+        # http-переменные: ставим в happ, снимаем в tor/off (следы happ иначе
+        # уведут процессы в мёртвый прокси после переключения).
+        if [ -n "$http_value" ]; then
+            systemctl --user set-environment \
+                "HTTP_PROXY=${http_value}" "HTTPS_PROXY=${http_value}" \
+                "NO_PROXY=${NO_PROXY_VALUE}" 2>/dev/null || \
+                echo "⚠️  systemctl --user set-environment (http) не удался (продолжаю)" >&2
+        else
+            systemctl --user unset-environment HTTP_PROXY HTTPS_PROXY NO_PROXY 2>/dev/null || \
+                echo "⚠️  systemctl --user unset-environment (http) не удался (продолжаю)" >&2
+        fi
     else
         echo "⚠️  systemctl не найден — переменная окружения не обновлена" >&2
     fi
@@ -79,7 +104,7 @@ set_env() {
 mode_auto() {
     write_mode "auto"
     if port_open 10808; then
-        set_env "$HAPP_PROXY"
+        set_env "$HAPP_PROXY" "$HAPP_HTTP"
         echo "✅ proxy: auto → Happ proxy (порт 10808 активен) — ALL_PROXY=${HAPP_PROXY}"
     else
         set_env "$TOR_PROXY"
@@ -93,15 +118,22 @@ show_status() {
     echo "── proxyctl status ──"
     echo "  mode=${mode}"
     if [ -f "$PROXY_CONF" ]; then
-        local conf_proxy
+        local conf_proxy conf_http
         conf_proxy=$(grep '^ALL_PROXY=' "$PROXY_CONF" | cut -d= -f2-) || true
         if [ -n "$conf_proxy" ]; then
             echo "  ALL_PROXY=${conf_proxy}"
         else
             echo "  ALL_PROXY=<unset>"
         fi
+        conf_http=$(grep '^HTTPS_PROXY=' "$PROXY_CONF" | cut -d= -f2-) || true
+        if [ -n "$conf_http" ]; then
+            echo "  HTTPS_PROXY=${conf_http}"
+        else
+            echo "  HTTPS_PROXY=<unset>"
+        fi
     else
         echo "  ALL_PROXY=<unset>"
+        echo "  HTTPS_PROXY=<unset>"
     fi
     echo ""
     echo "Активные SOCKS5-прокси:"
@@ -128,7 +160,7 @@ case "$CMD" in
             auto) mode_auto ;;
             happ)
                 write_mode "happ"
-                set_env "$HAPP_PROXY"
+                set_env "$HAPP_PROXY" "$HAPP_HTTP"
                 echo "✅ proxy: mode=happ — ALL_PROXY=${HAPP_PROXY}"
                 ;;
             tor)
@@ -149,7 +181,7 @@ case "$CMD" in
         ;;
     happ)
         write_mode "happ"
-        set_env "$HAPP_PROXY"
+        set_env "$HAPP_PROXY" "$HAPP_HTTP"
         echo "✅ proxy: Happ proxy — ALL_PROXY=${HAPP_PROXY}"
         ;;
     tor)
