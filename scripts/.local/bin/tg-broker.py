@@ -34,6 +34,15 @@ import tg_profile  # noqa: E402
 MSK_OFFSET = 3 * 3600
 PREVIEW = 200
 
+# --- профиль hr: журнал наблюдений и обратный клапан отправок --------------
+HR_STATE_DIR = os.path.expanduser("~/.local/state/hr-tg")
+OBSERVED_PATH = os.path.join(HR_STATE_DIR, "observed.jsonl")
+SEND_COUNTER_PATH = os.path.join(HR_STATE_DIR, "send-counter.json")
+# Окна динамической цели (адрес из журнала наблюдений допускается без сети).
+OBSERVED_SEND_WINDOW = 259200   # 3 суток — send / send_file
+OBSERVED_READ_WINDOW = 604800   # 7 суток — read
+SEND_LIMIT_PER_DAY = 15         # send + send_file в сутки на профиль hr
+
 
 def _expand(p):
     return os.path.expanduser(p)
@@ -60,6 +69,64 @@ def _session_inodes():
             continue
         inodes.add((st.st_dev, st.st_ino))
     return inodes
+
+
+def _ensure_hr_state_dir():
+    """Каталог состояния профиля hr: 0700, создаётся только при записи."""
+    try:
+        os.makedirs(HR_STATE_DIR, mode=0o700, exist_ok=True)
+        os.chmod(HR_STATE_DIR, 0o700)
+    except OSError:  # noqa: BLE001 — состояние вспомогательное
+        pass
+
+
+def _append_jsonl(path, records):
+    """Append-only журнал: каждая запись — отдельная строка JSON, файл 0600."""
+    _ensure_hr_state_dir()
+    with open(path, "a", encoding="utf-8") as f:
+        for rec in records:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _load_observed():
+    """Записи журнала наблюдений; битые/пустые строки пропускаются, без падения."""
+    records = []
+    try:
+        with open(OBSERVED_PATH, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except Exception:  # noqa: BLE001 — битую строку пропускаем
+                    continue
+                if isinstance(rec, dict):
+                    records.append(rec)
+    except FileNotFoundError:
+        return records
+    except Exception:  # noqa: BLE001 — журнал не роняет брокер
+        return records
+    return records
+
+
+def _message_author(msg):
+    """Нормализованный адрес автора сообщения: username или id, без имён."""
+    s = getattr(msg, "sender", None)
+    if s is not None:
+        username = getattr(s, "username", "") or ""
+        if username:
+            return tg_profile.normalize_target("@" + username)
+        sid = getattr(s, "id", None)
+        if sid is not None:
+            return str(sid)
+        return ""
+    sid = getattr(msg, "sender_id", None)
+    return str(sid) if sid is not None else ""
 
 
 def _topic_of(msg):
@@ -247,10 +314,12 @@ class Broker:
             raise ValueError(f"канал {name!r} не подключён (нет чата в env)")
         return self.entities[name]
 
-    def _require_target(self, prof, target):
-        """Для целевого профиля (hr): цель обязательна и в белом списке.
+    def _require_target(self, prof, target, window=None):
+        """Для целевого профиля (hr): цель обязательна и разрешена.
 
-        Проверка чисто локальная — без обращения к сети. Возвращает
+        Разрешена цель из белого списка targets.json или адрес, встречавшийся
+        в журнале наблюдений не ранее чем `window` секунд назад (если window
+        задан). Проверка чисто локальная — без обращения к сети. Возвращает
         нормализованную цель или None для не-целевых профилей.
         """
         if prof.get("targeted"):
@@ -259,13 +328,31 @@ class Broker:
                     f"профиль {prof['name']}: цель (target) обязательна "
                     f"(@username или числовой id чата)")
             norm = tg_profile.normalize_target(target)
-            allowed = tg_profile.load_targets(prof)
+            allowed = set(tg_profile.load_targets(prof))
+            if window is not None:
+                allowed |= self._observed_targets(window)
             if norm not in allowed:
                 raise ValueError(
                     f"профиль {prof['name']}: цель {target!r} не в белом "
                     f"списке {prof.get('targets_file')} — отказ без сети")
             return norm
         return None
+
+    def _observed_targets(self, seconds):
+        """Адреса из журнала наблюдений, свежее не более `seconds` назад."""
+        now = time.time()
+        cutoff = now - seconds
+        out = set()
+        for rec in _load_observed():
+            try:
+                ts = float(rec.get("ts", 0))
+            except (TypeError, ValueError):
+                continue
+            if ts >= cutoff:
+                t = rec.get("target")
+                if t is not None:
+                    out.add(str(t))
+        return out
 
     async def _resolve_entity(self, profile, target):
         """Разрешить цель (@username или числовой id) в сущность Telethon.
@@ -335,7 +422,8 @@ class Broker:
             # hr-режим: цель — @username или числовой id, обязательна, в белом
             # списке (проверка локальная — без сети); сущность резолвится по
             # сети только после прохождения белого списка.
-            target_norm = self._require_target(prof, target)
+            target_norm = self._require_target(
+                prof, target, window=OBSERVED_READ_WINDOW)
             ent = await self._resolve_entity(profile, target_norm)
             msgs = []
             async for m in self.client.iter_messages(
@@ -348,6 +436,11 @@ class Broker:
                             "from": row["from"], "text": m.text or "",
                             "out": bool(getattr(m, "out", False)),
                             "row": row})
+            # успешное чтение: фиксируем авторов в журнале наблюдений
+            try:
+                self._observe(target_norm, msgs)
+            except Exception:  # noqa: BLE001 — наблюдение вспомогательное
+                pass
             return {"ok": True, "count": len(out), "messages": out}
         topic = self._check_topic(prof, target, for_send=False)
         ent = self._entity(profile)
@@ -371,7 +464,9 @@ class Broker:
     async def send(self, profile, target, text, entities=None, reply_to=None):
         prof = self._prof(profile)
         if prof.get("targeted"):
-            target_norm = self._require_target(prof, target)
+            target_norm = self._require_target(
+                prof, target, window=OBSERVED_SEND_WINDOW)
+            self._check_send_limit()  # обратный клапан: до сети не ходим
             ent = await self._resolve_entity(profile, target_norm)
             topic = None
         else:
@@ -385,13 +480,16 @@ class Broker:
                                              reply_to=anchor,
                                              parse_mode=None,
                                              formatting_entities=objs)
+        self._inc_send_counter()  # считаем только успешные отправки
         return {"ok": True, "id": sent.id,
                 "topic": topic, "target": target if prof.get("targeted") else None}
 
     async def send_file(self, profile, target, path, caption=None):
         prof = self._prof(profile)
         if prof.get("targeted"):
-            target_norm = self._require_target(prof, target)
+            target_norm = self._require_target(
+                prof, target, window=OBSERVED_SEND_WINDOW)
+            self._check_send_limit()  # обратный клапан: до сети не ходим
             ent = await self._resolve_entity(profile, target_norm)
             topic = None
         else:
@@ -431,9 +529,121 @@ class Broker:
         name = os.path.basename(real)
         size = st.st_size
         sent = await self.client.send_file(ent, path, caption=caption)
+        self._inc_send_counter()  # считаем только успешные отправки
         return {"ok": True, "id": getattr(sent, "id", None),
                 "file": name, "size": size,
                 "topic": topic, "target": target if prof.get("targeted") else None}
+
+    async def chat_info(self, profile, target):
+        """Информация о чате: только для целей из белого списка профиля hr.
+
+        Наблюдаемые адреса и личные диалоги не допускаются; отказ срабатывает
+        до сети, резолв сущности — только после проверки белого списка.
+        """
+        prof = self._prof(profile)
+        if not prof.get("targeted"):
+            raise ValueError("chat_info доступен только для профиля hr")
+        norm = self._require_target(prof, target)  # белый список, без окна
+        ent = await self._resolve_entity(profile, norm)
+        participants = None
+        try:
+            participants = len(await self.client.get_participants(ent))
+        except Exception:  # noqa: BLE001 — список участников опционален
+            participants = None
+        return {
+            "ok": True,
+            "id": ent.id,
+            "title": getattr(ent, "title", None)
+                     or getattr(ent, "username", None)
+                     or "",
+            "kind": self._kind_of(ent),
+            "participants": participants,
+        }
+
+    @staticmethod
+    def _kind_of(ent):
+        try:
+            from telethon.tl.types import Channel, Chat, User  # noqa: WPS433
+        except Exception:  # noqa: BLE001 — телебот недоступен
+            return "channel" if getattr(ent, "title", None) else "user"
+        if isinstance(ent, User):
+            return "user"
+        if isinstance(ent, Channel):
+            return "channel"
+        if isinstance(ent, Chat):
+            return "chat"
+        return "channel" if getattr(ent, "title", None) else "user"
+
+    def _observe(self, source, messages):
+        """Записать авторов полученных сообщений в observed.jsonl.
+
+        Только нормализованный адрес — без текста сообщений и имён.
+        Лучшие усилия: ошибка журнала не ломает чтение.
+        """
+        now = int(time.time())
+        records = []
+        for m in messages:
+            author = _message_author(m)
+            if author:
+                records.append({
+                    "ts": now,
+                    "target": author,
+                    "source": source,
+                    "kind": "message",
+                })
+        if not records:
+            return
+        try:
+            _append_jsonl(OBSERVED_PATH, records)
+        except Exception:  # noqa: BLE001 — наблюдение вспомогательное
+            pass
+
+    def _today_utc(self):
+        return time.strftime("%Y-%m-%d", time.gmtime())
+
+    def _read_send_counter(self):
+        try:
+            with open(SEND_COUNTER_PATH, encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:  # noqa: BLE001 — битой файл считаем пустым
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _write_send_counter(self, data):
+        _ensure_hr_state_dir()
+        tmp_path = SEND_COUNTER_PATH + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp_path, SEND_COUNTER_PATH)
+        try:
+            os.chmod(SEND_COUNTER_PATH, 0o600)
+        except OSError:
+            pass
+
+    def _check_send_limit(self):
+        """Отказ, если суточный лимит send+send_file уже исчерпан.
+
+        Проверка до сети: при превышении резолв сущности не вызывается.
+        """
+        data = self._read_send_counter()
+        today = self._today_utc()
+        try:
+            value = int(data.get(today, 0))
+        except (TypeError, ValueError):
+            value = 0
+        if value >= SEND_LIMIT_PER_DAY:
+            raise ValueError(
+                f"суточный лимит {SEND_LIMIT_PER_DAY} отправок исчерпан")
+
+    def _inc_send_counter(self):
+        """Увеличить счётчик отправок — только после успешной отправки."""
+        try:
+            data = self._read_send_counter()
+            today = self._today_utc()
+            data[today] = int(data.get(today, 0)) + 1
+            self._write_send_counter(data)
+        except Exception:  # noqa: BLE001 — счётчик вспомогательный
+            pass
 
     async def watch(self, writer, profile, target):
         prof = self._prof(profile)
@@ -489,6 +699,8 @@ class Broker:
                 res = await self.send_file(profile, req.get("target"),
                                            req.get("path", ""),
                                            req.get("caption"))
+            elif op == "chat_info":
+                res = await self.chat_info(profile, req.get("target"))
             elif op == "watch":
                 await self.watch(writer, profile, req.get("target"))
                 return

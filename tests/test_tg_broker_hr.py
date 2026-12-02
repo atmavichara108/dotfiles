@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import sys
+import time
 
 BIN = os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
                                    "scripts", ".local", "bin"))
@@ -88,6 +89,34 @@ class StubClient:
         return StubSent(7)
 
 
+class StubSender:
+    """Автор сообщения для LiveClient: username и/или числовой id."""
+    def __init__(self, username=None, id=None):
+        self.username = username
+        self.id = id
+
+
+class LiveClient(StubClient):
+    """iter_messages отдаёт сообщения с заданными авторами (без сети)."""
+    def __init__(self, senders=()):
+        super().__init__()
+        self.senders = list(senders)
+
+    async def iter_messages(self, ent, limit=None, min_id=0, **kwargs):
+        self.iterated.append((ent, limit, min_id))
+        for seq, sender in enumerate(self.senders, 1):
+            m = StubMsg(seq)
+            m.sender = sender
+            yield m
+
+
+def _write_observed(path, records):
+    """Написать записи в журнал наблюдений напрямую (для управления ts)."""
+    with open(path, "a", encoding="utf-8") as f:
+        for rec in records:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
 async def call_handle(broker, req):
     """Прогнать запрос через broker.handle и вернуть ответ как dict."""
     buf = bytearray()
@@ -116,6 +145,11 @@ def make_broker(targets_file, targets):
     with open(targets_file, "w", encoding="utf-8") as f:
         json.dump({"targets": targets}, f)
     broker.client = StubClient()
+    # Состояние профиля hr — во временной директории теста: тесты не пишут в
+    # реальный ~/.local/state/hr-tg и не видят записи друг друга.
+    state_dir = str(targets_file.parent)
+    tg_broker.OBSERVED_PATH = os.path.join(state_dir, "observed.jsonl")
+    tg_broker.SEND_COUNTER_PATH = os.path.join(state_dir, "send-counter.json")
     return broker
 
 
@@ -397,6 +431,171 @@ def test_read_send_resolve_normalized(tmp_path):
         "op": "send", "profile": "hr", "target": "@Name ", "text": "в"}))
     assert res["ok"] is True, res
     assert broker.client.resolved == ["name"], broker.client.resolved
+
+
+def test_read_writes_observed_journal(tmp_path):
+    """read белого чата фиксирует авторов в observed.jsonl без текста и имён."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    broker.client = LiveClient(senders=[
+        StubSender(username="Novy_Author"),
+        StubSender(id=555555),
+        StubSender(),  # без адреса — в журнал не попадает
+    ])
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "hr", "target": "@msk_rabota", "limit": 5}))
+    assert res["ok"] is True, res
+    assert res["count"] == 3
+    obs_path = tg_broker.OBSERVED_PATH
+    assert os.path.exists(obs_path)
+    assert (os.stat(obs_path).st_mode & 0o777) == 0o600, oct(
+        os.stat(obs_path).st_mode & 0o777)
+    recs = [json.loads(line) for line in open(obs_path, encoding="utf-8")]
+    assert len(recs) == 2
+    for rec in recs:
+        assert set(rec) == {"ts", "target", "source", "kind"}, rec
+        assert rec["kind"] == "message"
+        assert rec["source"] == "msk_rabota"
+        assert isinstance(rec["ts"], int)
+        assert "text" not in rec and "from" not in rec
+    assert {r["target"] for r in recs} == {"novy_author", "555555"}
+
+
+def test_send_to_observed_within_3_days(tmp_path):
+    """Адрес из журнала наблюдений (младше 3 суток) разрешён для send."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    obs_path = tg_broker.OBSERVED_PATH
+    _write_observed(obs_path, [{
+        "ts": int(time.time()), "target": "chuzhoy_avtor",
+        "source": "msk_rabota", "kind": "message"}])
+    res = asyncio.run(call_handle(broker, {
+        "op": "send", "profile": "hr", "target": "chuzhoy_avtor", "text": "в"}))
+    assert res["ok"] is True, res
+    assert "chuzhoy_avtor" in broker.client.resolved
+
+
+def test_send_to_observed_older_than_3_days_refused(tmp_path):
+    """Адрес старше 3 суток в журнале — отказ «не в белом списке» до сети."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    obs_path = tg_broker.OBSERVED_PATH
+    _write_observed(obs_path, [{
+        "ts": int(time.time()) - 259200 - 1,
+        "target": "stale_avtor", "source": "msk_rabota", "kind": "message"}])
+    res = asyncio.run(call_handle(broker, {
+        "op": "send", "profile": "hr", "target": "stale_avtor", "text": "в"}))
+    assert res["ok"] is False
+    assert "не в белом списке" in res["error"]
+    assert broker.client.resolved == []  # до сети не дошло
+
+
+def test_read_observed_older_than_7_days_refused(tmp_path):
+    """read ЛС, наблюдаемого старше 7 суток — отказ до сети."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    obs_path = tg_broker.OBSERVED_PATH
+    _write_observed(obs_path, [{
+        "ts": int(time.time()) - 604800 - 1,
+        "target": "stale_dm", "source": "stale_dm", "kind": "message"}])
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "hr", "target": "stale_dm", "limit": 5}))
+    assert res["ok"] is False
+    assert "не в белом списке" in res["error"]
+    assert broker.client.resolved == []  # до сети не дошло
+
+
+def test_send_daily_limit_15(tmp_path):
+    """Обратный клапан: 15 отправок в сутки — ok, 16-я — отказ без сети."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    cnt_path = tg_broker.SEND_COUNTER_PATH
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    for i in range(15):
+        res = asyncio.run(call_handle(broker, {
+            "op": "send", "profile": "hr", "target": "@msk_rabota",
+            "text": f"сообщение {i}"}))
+        assert res["ok"] is True, res
+    data = json.load(open(cnt_path, encoding="utf-8"))
+    assert data.get(today) == 15, data
+    broker.client = StubClient()  # 16-я отправка — без вызовов в сеть
+    res = asyncio.run(call_handle(broker, {
+        "op": "send", "profile": "hr", "target": "@msk_rabota",
+        "text": "лимит"}))
+    assert res["ok"] is False
+    assert "суточный лимит 15 отправок исчерпан" in res["error"]
+    assert broker.client.resolved == []
+    assert json.load(open(cnt_path, encoding="utf-8")).get(today) == 15
+
+
+def test_send_failure_does_not_move_counter(tmp_path):
+    """Неуспешная отправка счётчик не двигает."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    cnt_path = tg_broker.SEND_COUNTER_PATH
+    broker.client.fail_entity = RuntimeError("сеть не доступна")
+    res = asyncio.run(call_handle(broker, {
+        "op": "send", "profile": "hr", "target": "@msk_rabota", "text": "в"}))
+    assert res["ok"] is False
+    assert not os.path.exists(cnt_path), "счётчик не должен создан после неудачи"
+    broker.client = StubClient()
+    res = asyncio.run(call_handle(broker, {
+        "op": "send", "profile": "hr", "target": "@msk_rabota", "text": "в"}))
+    assert res["ok"] is True, res
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    assert json.load(open(cnt_path, encoding="utf-8")).get(today) == 1
+
+
+def test_chat_info_whitelisted_ok(tmp_path):
+    """chat_info для чата из белого списка — ok, без наблюдения в журнале."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    expected = StubEnt("msk_rabota")  # резолв идёт нормализованного адреса
+    res = asyncio.run(call_handle(broker, {
+        "op": "chat_info", "profile": "hr", "target": "@msk_rabota"}))
+    assert res["ok"] is True, res
+    assert res["id"] == expected.id
+    assert res["title"] == expected.title  # резолв идёт нормализованного адреса msk_rabota
+    assert res["kind"] in ("user", "chat", "channel")
+    assert "participants" in res
+
+
+def test_chat_info_observed_dm_refused(tmp_path):
+    """chat_info недопустим для наблюдённого адреса (не из белого списка)."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    obs_path = tg_broker.OBSERVED_PATH
+    _write_observed(obs_path, [{
+        "ts": int(time.time()), "target": "observed_dm",
+        "source": "observed_dm", "kind": "message"}])
+    res = asyncio.run(call_handle(broker, {
+        "op": "chat_info", "profile": "hr", "target": "observed_dm"}))
+    assert res["ok"] is False
+    assert "не в белом списке" in res["error"]
+    assert broker.client.resolved == []  # до сети не дошло
+
+
+def test_chat_info_foreign_refused_no_network(tmp_path):
+    """chat_info для чужого адреса — отказ до сети."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "chat_info", "profile": "hr", "target": "@chuzhoy"}))
+    assert res["ok"] is False
+    assert "не в белом списке" in res["error"]
+    assert broker.client.resolved == []  # до сети не дошло
+
+
+def test_ssa_does_not_create_journal_or_counter(tmp_path):
+    """Регрессия: профиль ssa не ведёт журнал наблюдений и счётчик отправок."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "ssa", "target": 33, "limit": 3}))
+    assert "обязательна" not in str(res)
+    assert "белом списке" not in str(res)
+    assert not os.path.exists(tg_broker.OBSERVED_PATH)
+    assert not os.path.exists(tg_broker.SEND_COUNTER_PATH)
 
 
 if __name__ == "__main__":
