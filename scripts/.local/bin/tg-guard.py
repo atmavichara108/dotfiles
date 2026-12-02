@@ -76,8 +76,8 @@ GUARD_SESSION_SUFFIX = "-guard"
 OWNERS = {x.lower() for x in os.environ.get("TG_OWNERS", "Atma_Vichara108,allismaya").split(",")}  # allow-list отправителей топика 33 (слово владельца 2026-10-30: Майя говорит за канал)
 COORD_SID = os.environ.get("TG_WAKE_SESSION_ID", "")  # прямой sid зова (если задан)
 COORD_TITLE = (os.environ.get("TG_WAKE_SESSION_TITLE")
-               or os.environ.get("DV_WAKE_SESSION_TITLE")
-               or "Control top")  # иначе — резолв по названию
+                 or os.environ.get("DV_WAKE_SESSION_TITLE")
+                 or "")  # без умолчания: адрес задаёт служба
 SERVICE_JSON = os.path.expanduser("~/.config/opencode/service.json")
 OPENCODE_ENDPOINT = os.environ.get("OPENCODE_ENDPOINT",
                                    "http://127.0.0.1:49374")
@@ -184,6 +184,13 @@ def _resolve_coord_session(tok: str) -> str | None:
 
 
 def wake_coord(row: dict):
+    # Адрес зова задаёт ТОЛЬКО служба (TG_WAKE_SESSION_ID/TITLE или
+    # DV_WAKE_SESSION_TITLE). Молчаливого умолчания нет: иначе ручной запуск
+    # вне юнита будил чужую сессию (дефект 02.12.2026: проверка портала,
+    # запущенная руками, разбудила Control top).
+    if not COORD_SID and not COORD_TITLE:
+        return "failed", ("адрес зова не задан (TG_WAKE_SESSION_ID/"
+                          "TG_WAKE_SESSION_TITLE) — зов отменён")
     """fail-open wake: любой сбой -> (status, err), исключения не бросает.
 
     Статусы: "ok" | "failed" (wake_err — без секретов: токен только в

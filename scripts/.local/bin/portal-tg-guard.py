@@ -97,7 +97,7 @@ OUR_USER = _os.environ.get("DV_OUR_USER", "Atma_Vichara108")
 COORD_SID = _os.environ.get("TG_WAKE_SESSION_ID", "")  # прямой sid зова (если задан)
 COORD_TITLE = (_os.environ.get("TG_WAKE_SESSION_TITLE")
                  or _os.environ.get("DV_WAKE_SESSION_TITLE")
-                 or "Control top")
+                 or "")  # без умолчания: портал не зовёт чужую сессию молча
 SERVICE_JSON = os.path.expanduser("~/.config/opencode/service.json")
 OPENCODE_ENDPOINT = os.environ.get("OPENCODE_ENDPOINT",
                                    "http://127.0.0.1:49374")
@@ -255,6 +255,12 @@ def _resolve_coord_session(tok: str) -> str | None:
 
 
 def wake_coord(row: dict):
+    # Адрес зова обязателен и задаётся службой (TG_WAKE_SESSION_ID/TITLE).
+    # Умолчания нет: иначе ручной запуск вне юнита будил чужую сессию
+    # (дефект 02.12.2026: проверка руками разбудила Control-top).
+    if not COORD_SID and not COORD_TITLE:
+        return "failed", ("адрес зова не задан (TG_WAKE_SESSION_ID/"
+                          "TG_WAKE_SESSION_TITLE) — зов отменён")
     """fail-open wake: любой сбой -> (status, err), исключения не бросает.
 
     Статусы: "ok" | "failed" (wake_err — без секретов: токен только в
