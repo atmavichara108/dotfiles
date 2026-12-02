@@ -191,6 +191,21 @@ done/drop — через /goal. Мгновенные действия ритуа
 peer-comms letter.sh — **в резерве (deprecated)**: аврал/релей владельца.
 Ящик — обычная директория: `~/.local/share/ship-mail/inbox/<sid>/`.
 
+## Telegram: единственный путь (канон 02.12.2026, полный метод — волт `02-Methods/tg-access.md`)
+
+**Не гадать и не изобретать свой клиент.** Один вход на аккаунт; файл
+`~/.local/state/tg-auth/account.session` открывает **только** служба
+`tg-broker`; все ходят к ней через сокет. Открыть/скопировать/«переобуть» файл
+сессии = убить вход навсегда (`AuthKeyDuplicated`); `tg-reshoe.py` отказывает
+конструктивно.
+
+- **Отправка:** `TG_PROFILE=<канал> python3 ~/dotfiles/scripts/.local/bin/tg-send.py [--topic N] [--reply-to ID] [--format plain|md] "текст"` (текст позиционный, не `--text`; перед новой отправкой — `--dry-run`).
+- **Чтение:** `TG_PROFILE=<канал> python3 ~/dotfiles/scripts/.local/bin/tg-read.py --limit N [--topic N]`.
+- **Программно:** `import tg_broker_client; bc.call("whoami"|"read"|"send"|"topics"|"admins", ...)`, поток событий — `bc.watch(profile, target)`.
+- **Каналы:** `ssa` (топик 33), `serp` (186), `dv` (1399), `portal` (весь чат), `trademind` (весь чат). Чат и профиль — из реестра, не угадывать.
+- **Сторожа:** только через шим брокера; адрес зова — только из systemd-юнита, умолчаний в коде нет.
+- **Сбой:** `database is locked` → кто-то держит сессию в обход брокера; `адрес зова не задан` → нет `Environment=` в юните; `AuthKeyDuplicated` → нужен вход владельца.
+
 ## Ворота владельца (owner-gate, MCP-формы)
 
 Когда нужно решение/секрет/DNS-запись **от владельца**, когда он в сессии —
