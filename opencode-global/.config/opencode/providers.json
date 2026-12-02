@@ -1,10 +1,5 @@
 {
-  "lnl": {
-    "provider": "linaliapi",
-    "medium": "linaliapi/anthropic/claude-opus-5",
-    "free": "linaliapi/z-ai/glm-5.3",
-    "note": "модели условно равнозначны; режимы — ориентиры"
-  },
+
   "ocg": {
     "provider": "opencode-go",
     "medium": "opencode-go/glm-5.3-flash",
@@ -29,12 +24,7 @@
     "free": null,
     "note": "заглушка, пока не используется"
   },
-  "jwk": {
-    "provider": "justwoker",
-    "medium": null,
-    "free": null,
-    "note": "заглушка; BLOCKED/NO_MODELS — пустой /v1/models, чат-проб Cloudflare 403 (карточка 01-Reference/provider-cards/justwoker)"
-  },
+
   "agr": {
     "provider": "agentrouter",
     "medium": null,
