@@ -54,6 +54,16 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tg_profile  # noqa: E402
+import tg_broker_shim as _broker_shim  # noqa: E402
+
+# Подмена ставится СРАЗУ при импорте ядра: сторож-копии могут импортировать
+# Telethon позже, и тогда подмена в prepare_session до них не доедет (дефект
+# 02.12.2026: сторож SERP открыл сессию мимо брокера).
+try:
+    _BROKER_OK = _broker_shim.install()
+    _BROKER_ERR = ""
+except Exception as _exc:  # noqa: BLE001
+    _BROKER_OK, _BROKER_ERR = False, str(_exc)
 
 _MSK = dt.timezone(dt.timedelta(hours=3))  # корабль живёт по МСК (слово владельца)
 
@@ -109,32 +119,22 @@ def _valid_suffix(suffix):
 
 
 def prepare_session(suffix):
-    """Сессия watch: ПРЕДПОЧТИТЕЛЬНО отдельный логин (own), иначе копия.
+    """Сессия для потребителя. Копии запрещены: ключ держит только брокер.
 
-    Инцидент INC-23: копия базовой сессии = тот же auth-key, события уходят
-    основному клиенту, watch молчит без ошибок. Поэтому:
-      1. если есть own-сессия (своя auth): <stem>-own<suffix>.session —
-         используем её (создаётся владельцем: tg-login --session-name);
-      2. иначе — прежняя копия (легаси, с предупреждением в stderr).
+    История: раньше здесь копировался файл сессии на каждый канал/сторож.
+    Копия ключа = Telegram видит ключ с двух концов и убивает его навсегда
+    (AuthKeyDuplicated; факт 02.12.2026 — умерли все каналы). Поэтому теперь:
+    брокер поднят -> работаем через него (сессию не открываем); брокера нет ->
+    честный стоп, а не копия.
     """
     if not _valid_suffix(suffix):
         sys.exit(f"tg-watch: небезопасный --session-suffix {suffix!r} — "
                  f"отказ (только имя файла без путей, см. --help)")
-    own = os.path.join(STATE_DIR, f"{_SESSION_STEM}-own{suffix}.session")
-    if os.path.exists(own):
-        return own
-    session = os.path.join(STATE_DIR, f"{_SESSION_STEM}{suffix}.session")
-    if not os.path.exists(session):
-        if not os.path.exists(SESSION):
-            sys.exit("tg-watch: нет базовой сессии " + SESSION +
-                     " — сначала залогинься (tg-login.py) — отказ")
-        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-        shutil.copyfile(SESSION, session)
-        sys.stderr.write(f"tg-watch: ВНИМАНИЕ: копия базовой сессии "
-                         f"(инцидент INC-23 — события могут не приходить). "
-                         f"Отдельный вход: tg-login.py --session-name "
-                         f"{_SESSION_STEM}-own{suffix}.session\n")
-    return session
+    if _BROKER_OK:
+        return os.path.expanduser(tg_profile.AUTH_SESSION)
+    sys.exit("tg-watch: ключ не у брокера — стоп (копии сессии запрещены)"
+             + (f": {_BROKER_ERR}" if _BROKER_ERR else
+                "; проверь systemctl --user status tg-broker.service"))
 
 
 def _topic_of(m):

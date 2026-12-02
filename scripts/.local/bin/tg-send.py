@@ -216,6 +216,43 @@ def main(argv):
         return  # до сети: Telethon-клиент не запускаем
 
     async def send():
+        # Брокер — единственный владелец ключа. Пока он поднят, отправка идёт
+        # через него; прямой коннект к сессии запрещён (второй потребитель
+        # ключа убивает вход навсегда — AuthKeyDuplicated).
+        try:
+            import tg_broker_client
+            broker_up = tg_broker_client.available()
+        except Exception:  # noqa: BLE001
+            tg_broker_client = None
+            broker_up = False
+        if broker_up:
+            chat_scope = bool(_PROFILE.get("chat_scope"))
+            target = topic if topic is not None else "chat"
+            if topic is not None:
+                tp = tg_broker_client.call("topics", profile=_PROFILE["name"])
+                if not tp.get("ok"):
+                    sys.exit(f"tg-send: брокер: {tp.get('error')}")
+                known = set(tp.get("topics") or [])
+                if topic not in known:
+                    sys.exit(f"tg-send: топика {topic} нет в группе "
+                             f"(есть: {sorted(known)}) — отказ")
+            ents = [e.to_dict() for e in entities] if entities else None
+            scope_txt = f"topic={topic}" if topic is not None else "chat"
+            if reply_to is not None:
+                scope_txt += f" reply_to={reply_to}"
+            res = tg_broker_client.call("send", profile=_PROFILE["name"],
+                                        target=target, text=wire,
+                                        entities=ents, reply_to=reply_to)
+            if not res.get("ok"):
+                sys.exit(f"tg-send: брокер отказал: {res.get('error')}")
+            print(f"tg-send: ok id={res.get('id')} {scope_txt} (через брокер)")
+            tg_profile.journal_append({"action": "sent", "topic": topic,
+                                       "reply_to": reply_to,
+                                       "msg_id": res.get("id"), "fmt": fmt,
+                                       "via": "broker",
+                                       "text_preview": tg_profile.preview(text)})
+            return
+
         # один вход на аккаунт: второй одновременный коннект убивает ключ
         _key_lock_fd = tg_profile.lock_key(SESSION)
         async with TelegramClient(SESSION, int(api_id), api_hash,

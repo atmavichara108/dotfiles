@@ -65,6 +65,11 @@ if _SPEC is None or _SPEC.loader is None:
 watch = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(watch)  # безопасно: main под __main__-гардом
 
+try:
+    import tg_broker_client  # единственный владелец ключа
+except Exception:  # noqa: BLE001
+    tg_broker_client = None
+
 JOURNAL_DIR = os.path.expanduser("~/.local/state/ssa-tg")
 JOURNAL = os.path.join(JOURNAL_DIR, "guard-journal.jsonl")
 GUARD_SESSION_SUFFIX = "-guard"
@@ -230,6 +235,131 @@ def wake_coord(row: dict):
     return "failed", last_err
 
 
+def _last_journaled(topic):
+    """Последний id в журнале по этому топику (для догона после рестарта)."""
+    last = 0
+    try:
+        if os.path.exists(JOURNAL):
+            with open(JOURNAL, encoding="utf-8") as jf:
+                for line in jf:
+                    try:
+                        je = json.loads(line)
+                        if int(je.get("topic") or -1) == int(topic):
+                            last = max(last, int(je.get("id") or 0))
+                    except Exception:  # noqa: BLE001
+                        continue
+    except Exception:  # noqa: BLE001
+        return 0
+    return last
+
+
+def _process(row, own, me_name, state):
+    """Одна логическая обработка события: журнал ВСЕГДА первым, wake fail-open.
+
+    Общий путь для обоих режимов (напрямую и через брокер): логика одна, чтобы
+    каналы не расходились в поведении.
+    """
+    row_from = (row.get("from") or "").strip()
+    if own and not row_from:
+        row["from"] = me_name
+        row_from = me_name
+    chat_scope = bool(watch._PROFILE.get("chat_scope"))
+    incoming = (not own) and (row_from.lower() not in OWNERS)
+    if chat_scope:
+        incoming = own or (row_from.lower() in OWNERS)
+    entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **row}
+    if incoming:
+        status, err = wake_coord(row)
+        entry["wake"] = status
+        if err:
+            entry["wake_err"] = err
+        if status == "ok":
+            state["woken"] += 1
+    elif not chat_scope:
+        entry["wake"] = "skipped"
+    else:
+        entry["wake"] = "skipped-non-owner"
+        entry["boundary"] = "portal:only-owner"
+    try:
+        journal_append(entry)
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write("tg-guard: ошибка журнала: %s: %s (демон продолжает)\n"
+                         % (type(e).__name__, e))
+    state["seen"] += 1
+
+
+def _run_via_broker(topic, target):
+    """Сторож через брокера: свою сессию НЕ открывает (ключ у брокера один)."""
+    prof = watch._PROFILE["name"]
+
+    async def run():
+        state = {"seen": 0, "woken": 0}
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                loop.add_signal_handler(sig, stop.set)
+            except NotImplementedError:  # не-posix
+                pass
+
+        me = tg_broker_client.call("whoami")
+        if not me.get("ok"):
+            sys.exit(f"tg-guard: брокер не отвечает ({me.get('error')})")
+        me_name = me.get("username") or str(me.get("id") or "")
+
+        if int(topic or 0) not in (0,):
+            tp = tg_broker_client.call("topics", profile=prof)
+            if not tp.get("ok"):
+                sys.exit(f"tg-guard: брокер: {tp.get('error')}")
+            known = set(tp.get("topics") or [])
+            if int(topic) not in known:
+                sys.exit(f"tg-guard: топика {topic} нет в группе "
+                         f"(есть: {sorted(known)}) — отказ")
+
+        last = _last_journaled(topic)
+        if last:
+            res = tg_broker_client.call("read", profile=prof, target=target,
+                                        limit=500, min_id=last)
+            rows = (res.get("messages") or []) if res.get("ok") else []
+            for m in rows:
+                _process(m.get("row") or {}, bool(m.get("out")), me_name, state)
+            sys.stderr.write(f"tg-guard: догон топика {topic} с id>{last}: "
+                             f"{len(rows)}\n")
+
+        queue: asyncio.Queue = asyncio.Queue()
+
+        def pump():
+            try:
+                for ev in tg_broker_client.watch(profile=prof, target=target):
+                    loop.call_soon_threadsafe(queue.put_nowait, ev)
+            except Exception as exc:  # noqa: BLE001
+                loop.call_soon_threadsafe(queue.put_nowait,
+                                          {"event": "error",
+                                           "error": repr(exc)})
+
+        import threading
+        threading.Thread(target=pump, name="broker-watch", daemon=True).start()
+
+        sys.stderr.write(f"tg-guard: как {me_name} (через брокер), профиль {prof}, "
+                         f"topic={topic}, журнал {JOURNAL}\n")
+        while not stop.is_set():
+            try:
+                ev = await asyncio.wait_for(queue.get(), timeout=30)
+            except asyncio.TimeoutError:
+                sys.stderr.write(f"tg-guard: alive topic={topic} (broker)\n")
+                continue
+            if ev.get("event") == "error":
+                sys.stderr.write("tg-guard: поток брокера оборван "
+                                 f"({ev.get('error')}) -> exit(75)\n")
+                return 75
+            _process(ev.get("row") or {}, bool(ev.get("out")), me_name, state)
+        sys.stderr.write(f"tg-guard: остановка (сигнал), событий={state['seen']} "
+                         f"woken={state['woken']}\n")
+        return 0
+
+    return asyncio.run(run())
+
+
 def main(argv):
     if "--help" in argv or "-h" in argv:
         print(USAGE)  # безвредно: до env, сети и сессии не доходим
@@ -257,6 +387,18 @@ def main(argv):
     if watch._PROFILE.get("chat_scope") and topic is None:
         topic = 0  # chat-scope (portal): весь чат
 
+    # Брокер — единственный владелец ключа. Пока он поднят, сторож работает
+    # через него и НЕ открывает сессию сам: второй потребитель ключа = смерть
+    # входа (AuthKeyDuplicated, факт 02.12.2026: умерли все каналы).
+    if tg_broker_client is not None:
+        try:
+            broker_up = tg_broker_client.available()
+        except Exception:  # noqa: BLE001
+            broker_up = False
+        if broker_up:
+            target = "chat" if watch._PROFILE.get("chat_scope") else topic
+            return _run_via_broker(topic, target)
+
     env = watch.load_env(watch.ENV_FILE)
     api_id = env.get("TG_API_ID", "")
     api_hash = env.get("TG_API_HASH", "")
@@ -281,8 +423,6 @@ def main(argv):
     session = watch.prepare_session(GUARD_SESSION_SUFFIX)
 
     async def run():
-        seen = 0
-        woken = 0
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -300,10 +440,10 @@ def main(argv):
                 sys.exit(f"tg-guard: топика {topic} нет в группе "
                          f"(есть: {sorted(topics)}) — отказ")
 
+            state = {"seen": 0, "woken": 0}
+
             async def handle(m):
-                """Обработка одного сообщения: журнал ВСЕГДА первым,
-                wake по allow-list (используется и live-обработчиком, и догоном)."""
-                nonlocal seen, woken
+                """Обработка одного сообщения (общая логика — _process)."""
                 # Фильтр топика в обработчике (как в ядре): наружу — только 33.
                 if not watch._PROFILE.get("chat_scope"):
                     if watch._thread_of(m) != topic:
@@ -315,44 +455,8 @@ def main(argv):
                     sys.stderr.write(f"tg-guard: строка события не собрана "
                                      f"(id={getattr(m, 'id', '?')}, {e!r})\n")
                     return
-                # Журнал ВСЕГДА (входящие + исходящие — аудит), прежде чем
-                # что-либо сетевое: источник правды пишется первым.
-                # own — по флагу m.out (надёжно): у собственных отправок
-                # resolve отправителя может отдать пусто, и skip по имени
-                # промахивался (дефект control-top 2026-10-31, id 221..227).
                 own = bool(getattr(m, "out", False))
-                row_from = (row.get("from") or "").strip()
-                if own and not row_from:
-                    row["from"] = (me.username or str(me.id))
-                chat_scope = bool(watch._PROFILE.get("chat_scope"))
-                incoming = (not own) and (row_from.lower() not in OWNERS)
-                if chat_scope:
-                    # Жёсткая граница портала: чужие пишутся только в
-                    # журнал; зов координатора — ТОЛЬКО от владельца.
-                    incoming = own or (row_from.lower() in OWNERS)
-                entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                                             time.gmtime()), **row}
-                if incoming:
-                    # wake best-effort, вне event-loop (urllib синхронный)
-                    status, err = await loop.run_in_executor(
-                        None, wake_coord, row)
-                    entry["wake"] = status
-                    if err:
-                        entry["wake_err"] = err
-                    if status == "ok":
-                        woken += 1
-                elif not chat_scope:
-                    entry["wake"] = "skipped"  # своё — только аудит
-                else:
-                    entry["wake"] = "skipped-non-owner"
-                    entry["boundary"] = "portal:only-owner"
-                try:
-                    journal_append(entry)
-                except Exception as e:  # noqa: BLE001
-                    sys.stderr.write("tg-guard: ошибка журнала: %s: %s "
-                                     "(демон продолжает)\n"
-                                     % (type(e).__name__, e))
-                seen += 1
+                _process(row, own, me.username or str(me.id), state)
 
             # Догон окна простоя: после рестарта NewMessage ловит только
             # новые события, история между «последней записью журнала» и
@@ -379,9 +483,9 @@ def main(argv):
                                  f"с id>{last_journaled}\n")
                 async for hm in client.iter_messages(
                         ent, min_id=last_journaled, reverse=True):
-                    before = seen
+                    before = state["seen"]
                     await handle(hm)
-                    if seen > before:
+                    if state["seen"] > before:
                         caught += 1
                 sys.stderr.write(f"tg-guard: догон завершён, "
                                  f"дописано {caught}\n")
@@ -445,7 +549,8 @@ def main(argv):
             await stop.wait()
             await client.disconnect()
         sys.stderr.write(
-            f"tg-guard: остановка (сигнал), событий={seen} woken={woken}\n")
+            f"tg-guard: остановка (сигнал), событий={state['seen']} "
+            f"woken={state['woken']}\n")
         return 0
 
     return asyncio.run(run())

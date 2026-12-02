@@ -3,7 +3,7 @@
 
 Потребитель НЕ открывает сессию Telegram сам: он говорит с брокером по
 локальному сокету. Так ключ всегда используется одним процессом, и вход
-владельца нельзя убить вторым подключением.
+владельца нельзя убить вторым подключением (AuthKeyDuplicated).
 """
 import json
 import os
@@ -14,12 +14,24 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tg_profile  # noqa: E402
 
 
-def _sock_path():
+def sock_path():
     return os.path.expanduser(tg_profile.BROKER_SOCKET)
 
 
-def call(op, timeout=30, **kwargs):
-    path = _sock_path()
+def available():
+    """Брокер поднят и отвечает (сокет есть и живой)."""
+    path = sock_path()
+    if not os.path.exists(path):
+        return False
+    try:
+        call("ping", timeout=5)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def call(op, timeout=60, **kwargs):
+    path = sock_path()
     if not os.path.exists(path):
         raise RuntimeError(
             "tg-broker не запущен (нет сокета). Запусти: "
@@ -29,7 +41,8 @@ def call(op, timeout=30, **kwargs):
     s.settimeout(timeout)
     try:
         s.connect(path)
-        s.sendall((json.dumps({"op": op, **kwargs}, ensure_ascii=False) + "\n").encode())
+        s.sendall((json.dumps({"op": op, **kwargs},
+                              ensure_ascii=False) + "\n").encode())
         data = b""
         while not data.endswith(b"\n"):
             chunk = s.recv(65536)
@@ -41,14 +54,15 @@ def call(op, timeout=30, **kwargs):
         s.close()
 
 
-def watch(target="chat", timeout=None):
-    """Генератор входящих событий: {"event":"message", ...}."""
-    path = _sock_path()
+def watch(profile="ssa", target="chat", timeout=None):
+    """Генератор входящих событий: {"event":"message","profile":..,"row":..}."""
+    path = sock_path()
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     if timeout is not None:
         s.settimeout(timeout)
     s.connect(path)
-    s.sendall((json.dumps({"op": "watch", "target": target}) + "\n").encode())
+    s.sendall((json.dumps({"op": "watch", "profile": profile,
+                           "target": target}) + "\n").encode())
     buf = b""
     try:
         while True:

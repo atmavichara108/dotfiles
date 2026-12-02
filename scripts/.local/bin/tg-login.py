@@ -97,9 +97,13 @@ async def main():
 
     # Один вход на аккаунт: пишем в общий файл авторизации, а не в копию.
     if session_name:
-        session_path = os.path.join(_STATE_DIR, session_name)
+        session_path = os.path.join(os.path.expanduser(_STATE_DIR), session_name)
     else:
-        session_path = tg_profile.AUTH_SESSION
+        session_path = os.path.expanduser(tg_profile.AUTH_SESSION)
+    # Без expanduser путь с «~» создаёт буквальный каталог «~» в домашней папке
+    # (дефект 02.12.2026: вход уходил в ~/~/… и «терялся»).
+    if not os.path.isabs(session_path):
+        sys.exit(f"tg-login: путь сессии не абсолютный ({session_path}) — отказ")
 
     env = load_env(ENV_FILE)
     if not env.get("TG_API_ID") or not env.get("TG_API_HASH"):

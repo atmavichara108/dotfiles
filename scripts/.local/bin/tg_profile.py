@@ -48,7 +48,7 @@ PROFILES = {
     "dv": {
         "name": "dv",
         "env_file": "~/.config/dv-tg/tg.env",
-        "session": "~/.local/state/dv-tg/dv.session",
+        "session": "~/.local/state/tg-auth/account.session",
         "state_dir": "~/.local/state/dv-tg",
         "group_key": "DV_GROUP_ID",
         "allowed_topics": {1399},
@@ -59,7 +59,7 @@ PROFILES = {
     "serp": {
         "name": "serp",
         "env_file": "~/.config/serp-tg/tg.env",
-        "session": "~/.local/state/serp-tg/serp.session",
+        "session": "~/.local/state/tg-auth/account.session",
         "state_dir": "~/.local/state/serp-tg",
         "group_key": "SERP_GROUP_ID",
         "allowed_topics": {186},
@@ -72,7 +72,7 @@ PROFILES = {
     "portal": {
         "name": "portal",
         "env_file": "~/.config/portal-tg/tg.env",
-        "session": "~/.local/state/portal-tg/portal.session",
+        "session": "~/.local/state/tg-auth/account.session",
         "state_dir": "~/.local/state/portal-tg",
         "group_key": "PORTAL_GROUP_ID",
         # Капитанский портал: весь чат без форум-топиков (мандат ЦУ
@@ -88,7 +88,7 @@ PROFILES = {
         # Тот же Maya-аккаунт и те же ключи, что у portal: права бота —
         # рука владельца (Р-082), до них доступ через Maya-сессию.
         "env_file": "~/.config/portal-tg/tg.env",
-        "session": "~/.local/state/portal-tg/portal.session",
+        "session": "~/.local/state/tg-auth/account.session",
         "state_dir": "~/.local/state/trademind-tg",
         "group_key": "TRADEMIND_GROUP_ID",
         # TradeMind: изолированный проект, чат «🧶Препарыночная🪢», без
@@ -121,10 +121,14 @@ def profile(name=None):
 
 
 def paths(p=None):
-    """Раскрытые пути профиля: (env_file, session, state_dir)."""
+    """Раскрытые пути профиля: (env_file, session, state_dir).
+
+    Сессия у всех профилей ОДНА (AUTH_SESSION): один вход на аккаунт, один
+    потребитель ключа. Профиль задаёт только чат, тему и политику доступа.
+    """
     p = p or profile()
     return (os.path.expanduser(p["env_file"]),
-            os.path.expanduser(p["session"]),
+            os.path.expanduser(AUTH_SESSION),
             os.path.expanduser(p["state_dir"]))
 
 

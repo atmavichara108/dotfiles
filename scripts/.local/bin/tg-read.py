@@ -92,6 +92,48 @@ async def main():
     proxy = tg_profile.parse_proxy(env.get("TG_PROXY", ""))
     if not api_id or not api_hash or not group:
         sys.exit(f"tg-read: заполни TG_API_ID/TG_API_HASH/{_PROFILE['group_key']} в " + ENV_FILE)
+
+    # Брокер — единственный владелец ключа. Пока он поднят, читаем ТОЛЬКО через
+    # него: прямой коннект к сессии запрещён (второй потребитель ключа = смерть
+    # входа, AuthKeyDuplicated).
+    try:
+        import tg_broker_client
+        broker_up = tg_broker_client.available()
+    except Exception:  # noqa: BLE001
+        tg_broker_client = None
+        broker_up = False
+    scope_txt = "chat" if chat_scope else f"topic={topic}"
+    if broker_up:
+        target = topic if topic is not None else "chat"
+        if topic is not None:
+            tp = tg_broker_client.call("topics", profile=_PROFILE["name"])
+            if not tp.get("ok"):
+                sys.exit(f"tg-read: брокер: {tp.get('error')}")
+            known = set(tp.get("topics") or [])
+            if topic not in known:
+                sys.exit(f"tg-read: топика {topic} нет в группе "
+                         f"(есть: {sorted(known)}) — отказ")
+        res = tg_broker_client.call("read", profile=_PROFILE["name"],
+                                    target=target, limit=limit,
+                                    min_id=since or 0)
+        if not res.get("ok"):
+            sys.exit(f"tg-read: брокер: {res.get('error')}")
+        out = []
+        for m in res.get("messages") or []:
+            out.append({"id": m["id"],
+                        "topic": topic if topic is not None else m.get("topic"),
+                        "date": m.get("date", ""),
+                        "from": m.get("from", ""),
+                        "text": m.get("text", "")})
+        for row in out:
+            print(json.dumps(row, ensure_ascii=False))
+        if save and out:
+            with open(last_file, "w") as f:
+                f.write(str(out[-1]["id"]))
+        sys.stderr.write(f"tg-read: {scope_txt} новых={len(out)} "
+                         f"(since={since or 0}, через брокер)\n")
+        return
+
     if not os.path.exists(SESSION) or os.path.getsize(SESSION) == 0:
         sys.exit("tg-bridge: нет действующей сессии " + SESSION + " — "
                  "сначала вход: tg-login.py (профиль " + _PROFILE["name"]
