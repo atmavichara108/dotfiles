@@ -1,10 +1,4 @@
 {
-  "lnl": {
-    "provider": "linaliapi",
-    "medium": "linaliapi/anthropic/claude-opus-5",
-    "free": "linaliapi/z-ai/glm-5.3",
-    "note": "модели условно равнозначны; режимы — ориентиры"
-  },
   "ocg": {
     "provider": "opencode-go",
     "medium": "opencode-go/glm-5.3-flash",
@@ -58,12 +52,6 @@
     "medium": null,
     "free": "apinex/free/claude-opus-4.6",
     "note": "free-модели шлюза"
-  },
-  "am": {
-    "provider": "anymodel",
-    "medium": "anymodel/cc/claude-opus-5",
-    "free": "anymodel/am/free",
-    "note": "агрегатор; cc/cx/cv-модели"
   },
   "go": {
     "provider": "google",
