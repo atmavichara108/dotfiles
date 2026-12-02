@@ -10,6 +10,10 @@ Wants=network-online.target
 Type=simple
 # python3 явно: в git у tg-*.py нет exec-бита (100644), exec-бит ставит владелец.
 ExecStart=/usr/bin/python3 %h/.local/bin/tg-guard.py --topic 33
+# Адрес зова объявлен явно: топик 33 = Аутрич/сервисный центр,
+# его координатор — Control top (слово владельца: Control top
+# обслуживает SERPlux и Аутрич). Кода-умолчания больше нет.
+Environment="TG_WAKE_SESSION_TITLE=Control top"
 # Persistence-гарантия инцидента 17.10: демон сам возвращается после смерти.
 Restart=always
 RestartSec=5
