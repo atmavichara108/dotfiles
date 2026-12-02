@@ -24,6 +24,7 @@ import asyncio
 import fcntl
 import json
 import os
+import stat
 import sys
 import time
 
@@ -286,8 +287,14 @@ class Broker:
 
     async def admins(self, profile, chat):
         """Админы чата (для досмотра бета-канала портала)."""
+        prof = self._prof(profile)
         from telethon.tl.types import ChannelParticipantsAdmins
-        ent = await self.client.get_entity(int(chat))
+        if prof.get("targeted"):
+            # цель сверяется с белым списком ДО сети
+            chat = self._require_target(prof, chat)
+            ent = await self._resolve_entity(profile, chat)
+        else:
+            ent = await self.client.get_entity(int(chat))
         users = await self.client.get_participants(
             ent, filter=ChannelParticipantsAdmins())
         return {"ok": True, "users": [{"id": u.id} for u in users]}
@@ -305,8 +312,8 @@ class Broker:
             # hr-режим: цель — @username или числовой id, обязательна, в белом
             # списке (проверка локальная — без сети); сущность резолвится по
             # сети только после прохождения белого списка.
-            self._require_target(prof, target)
-            ent = await self._resolve_entity(profile, target)
+            target_norm = self._require_target(prof, target)
+            ent = await self._resolve_entity(profile, target_norm)
             msgs = []
             async for m in self.client.iter_messages(
                     ent, limit=int(limit), min_id=int(min_id)):
@@ -341,8 +348,8 @@ class Broker:
     async def send(self, profile, target, text, entities=None, reply_to=None):
         prof = self._prof(profile)
         if prof.get("targeted"):
-            self._require_target(prof, target)
-            ent = await self._resolve_entity(profile, target)
+            target_norm = self._require_target(prof, target)
+            ent = await self._resolve_entity(profile, target_norm)
             topic = None
         else:
             topic = self._check_topic(prof, target, for_send=True)
@@ -361,8 +368,8 @@ class Broker:
     async def send_file(self, profile, target, path, caption=None):
         prof = self._prof(profile)
         if prof.get("targeted"):
-            self._require_target(prof, target)
-            ent = await self._resolve_entity(profile, target)
+            target_norm = self._require_target(prof, target)
+            ent = await self._resolve_entity(profile, target_norm)
             topic = None
         else:
             topic = self._check_topic(prof, target, for_send=True)
@@ -372,12 +379,32 @@ class Broker:
         path = os.path.expanduser(str(path))
         if not os.path.isabs(path):
             raise ValueError(f"путь к файлу должен быть абсолютным: {path!r}")
-        if not os.path.exists(path):
+        if os.path.islink(path):
+            raise ValueError(
+                f"отказ: symlink не допускается как путь к файлу: {path!r}")
+        real = os.path.realpath(path)
+        if real != path:
+            raise ValueError(
+                f"отказ: путь содержит symlink или «..»: {path!r}")
+        forbidden = (
+            os.path.expanduser("~/.local/state/tg-auth"),
+            os.path.expanduser("~/.secrets"),
+            os.path.expanduser("~/.ssh"),
+            os.path.expanduser("~/.gnupg"),
+            "/proc", "/sys", "/dev", "/run", "/etc",
+        )
+        for root in forbidden:
+            if real == root or real.startswith(root + os.sep):
+                raise ValueError(
+                    f"отказ: путь в запрещённом корне {root}: {real!r}")
+        try:
+            st = os.stat(real, follow_symlinks=False)
+        except FileNotFoundError:
             raise ValueError(f"файл не существует: {path!r}")
-        if not os.path.isfile(path):
-            raise ValueError(f"путь не файл: {path!r}")
-        name = os.path.basename(path)
-        size = os.path.getsize(path)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"путь не обычный файл: {path!r}")
+        name = os.path.basename(real)
+        size = st.st_size
         sent = await self.client.send_file(ent, path, caption=caption)
         return {"ok": True, "id": getattr(sent, "id", None),
                 "file": name, "size": size,
@@ -385,6 +412,15 @@ class Broker:
 
     async def watch(self, writer, profile, target):
         prof = self._prof(profile)
+        if prof.get("targeted"):
+            # hr: нет привязанного чата — поток событий недоступен,
+            # используйте read(target=…)
+            writer.write((json.dumps({"ok": False,
+                        "error": "профиль hr: watch не поддерживается, "
+                                 "используйте read(target=…)"},
+                        ensure_ascii=False) + "\n").encode())
+            await writer.drain()
+            return
         self._check_topic(prof, target, for_send=False)
         self._entity(profile)
         queue: asyncio.Queue = asyncio.Queue()

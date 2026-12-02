@@ -80,6 +80,9 @@ class StubClient:
         self.sent.append((ent, text, kwargs))
         return StubSent(42)
 
+    async def get_participants(self, ent, filter=None):
+        return []
+
     async def send_file(self, ent, path, caption=None):
         self.sent_files.append((path, caption))
         return StubSent(7)
@@ -247,6 +250,90 @@ def test_old_profile_not_whitelisted(tmp_path):
         "op": "read", "profile": "ssa", "target": 33, "limit": 3}))
     assert "обязательна" not in str(res)
     assert "белом списке" not in str(res)
+
+
+def test_admins_hr_foreign_refused_no_network(tmp_path):
+    """admins для hr с чатом вне белого списка — отказ, клиент не вызывался."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "admins", "profile": "hr", "chat": "@chuzhoy"}))
+    assert res["ok"] is False
+    assert broker.client.resolved == []  # без обращения к сети
+
+
+def test_admins_hr_whitelisted_ok(tmp_path):
+    """admins для hr с чатом из белого списка — проходит."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "admins", "profile": "hr", "chat": "@msk_rabota"}))
+    assert res["ok"] is True, res
+    assert "users" in res
+    assert broker.client.resolved == ["msk_rabota"]
+
+
+def test_admins_hr_numeric_ok(tmp_path):
+    """admins для hr с числовым чатом из белого списка — проходит."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["1234567890"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "admins", "profile": "hr", "chat": 1234567890}))
+    assert res["ok"] is True, res
+
+
+def test_admins_ssa_old_behavior(tmp_path):
+    """Регрессия: ssa — admins работает как раньше, белый список не применяется."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "admins", "profile": "ssa", "chat": 33}))
+    assert res["ok"] is True, res
+    assert broker.client.resolved == [33]
+
+
+def test_send_file_symlink_refused(tmp_path):
+    """send_file по симлинку на существующий файл — отказ, файл не ушёл."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    real = tmp_path / "real.bin"
+    real.write_bytes(b"data")
+    link = tmp_path / "link.bin"
+    os.symlink(real, link)
+    res = asyncio.run(call_handle(broker, {
+        "op": "send_file", "profile": "hr", "target": "@msk_rabota",
+        "path": str(link)}))
+    assert res["ok"] is False
+    assert "отказ" in res["error"]
+    assert broker.client.sent_files == []
+
+
+def test_send_file_forbidden_root_refused(tmp_path):
+    """send_file из запрещённого корня (tg-auth, .secrets, ...) — отказ."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["@msk_rabota"])
+    secret = os.path.expanduser("~/.secrets/id_ed25519")
+    res = asyncio.run(call_handle(broker, {
+        "op": "send_file", "profile": "hr", "target": "@msk_rabota",
+        "path": secret}))
+    assert res["ok"] is False
+    assert "запрещён" in res["error"] or "корне" in res["error"]
+
+
+def test_read_send_resolve_normalized(tmp_path):
+    """read/send резолвят нормализованный адрес ("@Name " -> "name")."""
+    tf = tmp_path / "targets.json"
+    broker = make_broker(tf, ["name"])
+    res = asyncio.run(call_handle(broker, {
+        "op": "read", "profile": "hr", "target": "@Name ", "limit": 1}))
+    assert res["ok"] is True, res
+    assert broker.client.resolved == ["name"], broker.client.resolved
+
+    broker.client = StubClient()
+    res = asyncio.run(call_handle(broker, {
+        "op": "send", "profile": "hr", "target": "@Name ", "text": "в"}))
+    assert res["ok"] is True, res
+    assert broker.client.resolved == ["name"], broker.client.resolved
 
 
 if __name__ == "__main__":
