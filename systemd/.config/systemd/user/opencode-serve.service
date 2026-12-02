@@ -6,6 +6,14 @@ After=network.target
 [Service]
 Type=simple
 ExecStart=%h/.opencode/bin/opencode serve --service --hostname 127.0.0.1 --port 49374
+# Прокси для апстримов (nvidia и др.): nvidia отдаёт 451 с RU-адреса и 200 только
+# через локальный прокси. Bun/OpenCode читает HTTPS_PROXY, но НЕ ALL_PROXY (socks),
+# поэтому служебный слой не может полагаться на environment.d/proxy.conf (там только
+# ALL_PROXY) и не должен зависеть от ~/.zshrc (его у systemd-сервиса нет).
+# Основание: docs/specs/opencode-serve-proxy.md (слово владельца 02.12 «делай»).
+Environment=HTTP_PROXY=http://127.0.0.1:10809
+Environment=HTTPS_PROXY=http://127.0.0.1:10809
+Environment=NO_PROXY=localhost,127.0.0.1,::1,.local
 Restart=on-failure
 RestartSec=5
 StandardOutput=journal
