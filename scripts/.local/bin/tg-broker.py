@@ -261,6 +261,26 @@ def _row(msg, profile):
     }
 
 
+def _sent_log(prof, target, op, result, message_id=None,
+              delivery="accepted", reason=None):
+    """Журнал отправок (ЦУ 03.12): одна строка на отправку, append-only
+    с ротацией. Учёт проверяемый: сумма строк = счётчик."""
+    row = {"ts": int(time.time()),
+           "iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+           "profile": prof.get("name"), "target": target, "op": op,
+           "result": result, "message_id": message_id,
+           "delivery": delivery}
+    if reason:
+        row["reason"] = str(reason)[:200]
+    try:
+        state_dir = _expand(prof["state_dir"])
+        os.makedirs(state_dir, mode=0o700, exist_ok=True)
+        path = os.path.join(state_dir, "sent.jsonl")
+        _append_jsonl(path, [row])
+    except Exception:  # noqa: BLE001 — журнал не должен ломать отправку
+        pass
+
+
 def _entities_from_dicts(items):
     """Разметка, переданная клиентом как список dict'ов → объекты Telethon.
 
@@ -811,6 +831,8 @@ class Broker:
                                              parse_mode=None,
                                              formatting_entities=objs)
         self._inc_send_counter()  # считаем только успешные отправки
+        _sent_log(prof, topic, "send", "ok", getattr(sent, "id", None),
+                  "accepted")
         return {"ok": True, "id": sent.id,
                 "topic": topic, "target": target if prof.get("targeted") else None}
 
@@ -828,9 +850,13 @@ class Broker:
             sent = await self.client.send_message(ent, text, reply_to=reply_to,
                                                   parse_mode=None,
                                                   formatting_entities=objs)
-        except Exception:
+        except Exception as exc:
+            _sent_log(prof, target_norm, "send", "refused", None,
+                      "failed", type(exc).__name__)
             _release_send_slot()  # неудача возвращает слот в квоту
             raise
+        _sent_log(prof, target_norm, "send", "ok", getattr(sent, "id", None),
+                  "accepted")
         return {"ok": True, "id": sent.id, "topic": None,
                 "target": target if prof.get("targeted") else None}
 
@@ -876,6 +902,8 @@ class Broker:
         size = st.st_size
         sent = await self.client.send_file(ent, path, caption=caption)
         self._inc_send_counter()  # считаем только успешные отправки
+        _sent_log(prof, topic, "send_file", "ok", getattr(sent, "id", None),
+                  "accepted")
         return {"ok": True, "id": getattr(sent, "id", None),
                 "file": name, "size": size,
                 "topic": topic, "target": target if prof.get("targeted") else None}
@@ -919,9 +947,13 @@ class Broker:
             name = os.path.basename(real)
             size = st.st_size
             sent = await self.client.send_file(ent, path, caption=caption)
-        except Exception:
+        except Exception as exc:
+            _sent_log(prof, target_norm, "send_file", "refused", None,
+                      "failed", type(exc).__name__)
             _release_send_slot()  # любая неудача — слот назад в квоту
             raise
+        _sent_log(prof, target_norm, "send_file", "ok",
+                  getattr(sent, "id", None), "accepted")
         return {"ok": True, "id": getattr(sent, "id", None),
                 "file": name, "size": size, "topic": None,
                 "target": target if prof.get("targeted") else None}
