@@ -8,7 +8,7 @@ WorkingDirectory=/home/rudra/.local/share/newapi
 # Гонка старта (02.12: шлюз 15:15:53, прокси-ядро 15:18:30 → 500 на все алиасы).
 # Happ — не systemd-юнит, After= невозможен: конечное ожидание порта 10809 —
 # 60 попыток × 2с (≤120с), успех при первом открытом порте; таймаут → exit 1,
-# Restart=always ниже даёт следующую попытку. Бесконечных процессов нет.
+# Restart=on-failure ниже даёт следующую попытку. Бесконечных процессов нет.
 ExecStartPre=/bin/bash -c 'for i in {1..60}; do (exec 3<>/dev/tcp/127.0.0.1/10809) 2>/dev/null && exit 0; sleep 2; done; exit 1'
 ExecStart=/home/rudra/.local/share/newapi/new-api --port 3001 --log-dir /home/rudra/.local/share/newapi/logs
 Environment=TRUSTED_PROXIES=none

@@ -143,6 +143,19 @@ show_status() {
         echo "  ALL_PROXY=<unset>"
         echo "  HTTPS_PROXY=<unset>"
     fi
+    # Класс A6 (УАС 03.12): conf и user-manager могут жить РАЗНО
+    # (ручной proxyctl auto из терминала, прямой set-environment) —
+    # показывать оба источника и расхождение, а не только conf.
+    if command -v systemctl &>/dev/null; then
+        local mgr_all
+        mgr_all=$(systemctl --user show-environment 2>/dev/null | \
+                  grep '^ALL_PROXY=' | cut -d= -f2-) || true
+        echo "  user-manager: ALL_PROXY=${mgr_all:-<unset>}"
+        if [ "${conf_proxy:-}" != "${mgr_all:-}" ]; then
+            echo "  ⚠️  РАСХОЖДЕНИЕ: conf и user-manager различаются —"
+            echo "     новые юниты унаследуют manager, не conf (класс A6)"
+        fi
+    fi
     echo ""
     echo "Активные SOCKS5-прокси:"
     if port_open 10808; then
