@@ -161,6 +161,8 @@ def make_broker(targets_file, targets):
     # Состояние профиля hr — во временной директории теста: тесты не пишут в
     # реальный ~/.local/state/hr-tg и не видят записи друг друга.
     state_dir = str(targets_file.parent)
+    # журнал отправок пишется в state_dir профиля — тоже во временный
+    broker.profiles["hr"]["def"]["state_dir"] = state_dir
     tg_broker.OBSERVED_PATH = os.path.join(state_dir, "observed.jsonl")
     tg_broker.SEND_COUNTER_PATH = os.path.join(state_dir, "send-counter.json")
     return broker
