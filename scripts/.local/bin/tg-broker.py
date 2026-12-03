@@ -22,7 +22,9 @@
 """
 import asyncio
 import fcntl
+import hashlib
 import json
+import mimetypes
 import os
 import stat
 import sys
@@ -43,6 +45,18 @@ OBSERVED_SEND_WINDOW = 259200   # 3 суток — send / send_file
 OBSERVED_READ_WINDOW = 604800   # 7 суток — read
 SEND_LIMIT_PER_DAY = 15         # send + send_file в сутки на профиль hr
 HEALTH_INTERVAL = 300           # сек: сверка «в чате новое vs доставленное»
+DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024  # лимит download (ЦУ: не больше 25 МБ)
+
+
+def _forbidden_roots():
+    """Запрещённые корни — те же, что в send_file (единый список)."""
+    return (
+        os.path.expanduser("~/.local/state/tg-auth"),
+        os.path.expanduser("~/.secrets"),
+        os.path.expanduser("~/.ssh"),
+        os.path.expanduser("~/.gnupg"),
+        "/proc", "/sys", "/dev", "/run", "/etc",
+    )
 JOURNAL_MAX_BYTES = 1 * 1024 * 1024   # ротация журнала наблюдений: 1 МБ
 JOURNAL_MAX_LINES = 20000       # или 20 000 строк
 JOURNAL_KEEP_LINES = 5000       # после ротации оставляем последний хвост
@@ -702,6 +716,90 @@ class Broker:
                         "row": row})
         return {"ok": True, "count": len(out), "messages": out}
 
+    async def download(self, profile, target, message_id):
+        """Скачать медиа сообщения по явному запросу (спека
+        docs/specs/tg-broker-download.md): белый список image/*+pdf,
+        лимит 20 МБ, имя из id+расширения по mime (не из file.name),
+        атомарно .part+replace, 0700/0600, ошибки внятные."""
+        prof = self._prof(profile)
+        if prof.get("targeted"):
+            target_norm = self._require_target(
+                prof, target, window=OBSERVED_READ_WINDOW)
+            ent = await self._resolve_entity(profile, target_norm)
+            target_part = str(target_norm)
+        else:
+            self._check_topic(prof, target, for_send=False)
+            ent = self._entity(profile)
+            target_part = str(target)
+        if not message_id:
+            raise ValueError("message_id не передан")
+        msg = await self.client.get_messages(ent, ids=int(message_id))
+        if msg is None:
+            raise ValueError(f"сообщение {message_id} не найдено")
+        doc = getattr(msg, "document", None)
+        photo = getattr(msg, "photo", None)
+        if doc is None and photo is None:
+            raise ValueError(f"в сообщении {message_id} нет медиа")
+        if doc is not None:
+            mime = getattr(doc, "mime_type", "") or ""
+            known_size = getattr(doc, "size", 0) or 0
+        else:
+            mime = "image/jpeg"
+            known_size = 0
+        if not (mime.startswith("image/") or mime == "application/pdf"):
+            raise ValueError(
+                f"тип {mime or 'unknown'} вне белого списка "
+                "(image/*, application/pdf) — отказ")
+        if known_size and known_size > DOWNLOAD_MAX_BYTES:
+            raise ValueError(
+                f"файл {known_size} байт больше лимита "
+                f"{DOWNLOAD_MAX_BYTES} — отказ до скачивания")
+        ext = mimetypes.guess_extension(mime) or (
+            ".jpg" if mime.startswith("image/") else ".bin")
+        safe_target = "".join(
+            c if (c.isalnum() or c in "@_.-") else "_" for c in target_part)
+        root = os.path.join(_expand(prof["state_dir"]), "files")
+        out_dir = os.path.join(root, safe_target)
+        final = os.path.join(out_dir, f"{int(message_id)}{ext}")
+        # Путь — только внутри корня профиля; никаких symlink на цели.
+        real_root = os.path.realpath(root)
+        if os.path.realpath(out_dir) != os.path.join(real_root, safe_target):
+            raise ValueError("путь назначения вне корня профиля — отказ")
+        if os.path.islink(final):
+            raise ValueError(f"цель — symlink: {final!r} — отказ")
+        for forbidden in _forbidden_roots():
+            if final == forbidden or final.startswith(forbidden + os.sep):
+                raise ValueError(f"путь в запрещённом корне {forbidden}")
+        os.makedirs(out_dir, mode=0o700, exist_ok=True)
+        os.chmod(out_dir, 0o700)
+        tmp = final + ".part"
+        try:
+            await self.client.download_media(msg, file=tmp)
+        except Exception as exc:  # noqa: BLE001
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise ValueError(
+                f"скачивание {message_id} не удалось "
+                f"({type(exc).__name__}) — частичный файл удалён")
+        if not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise ValueError(
+                f"скачивание {message_id} вернуло пустой файл — удалён")
+        size = os.path.getsize(tmp)
+        if size > DOWNLOAD_MAX_BYTES:
+            os.unlink(tmp)
+            raise ValueError(
+                f"скачанный файл {size} байт больше лимита — удалён")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, final)
+        h = hashlib.sha256()
+        with open(final, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        return {"ok": True, "path": final, "mime": mime, "size": size,
+                "sha256": h.hexdigest(), "id": int(message_id)}
+
     async def send(self, profile, target, text, entities=None, reply_to=None):
         prof = self._prof(profile)
         _assert_not_read_only(prof)
@@ -1002,6 +1100,10 @@ class Broker:
                                            req.get("caption"))
             elif op == "chat_info":
                 res = await self.chat_info(profile, req.get("target"))
+            elif op == "download":
+                res = await self.download(
+                    profile, req.get("target"),
+                    req.get("message_id") or req.get("id"))
             elif op == "watch":
                 await self.watch(writer, profile, req.get("target"),
                                  req.get("min_id", 0))
