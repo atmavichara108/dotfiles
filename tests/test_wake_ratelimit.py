@@ -109,3 +109,54 @@ def test_undeliverable_orphan_without_successor(tmp_path, monkeypatch):
     assert (dead / "a.md").exists()
     state = wake._und_load()
     assert state["ses_dead2"]["orphan"] is True
+
+
+def test_deleted_without_ack_detected(tmp_path, monkeypatch):
+    monkeypatch.setattr(wake, "WAKE_DIR", str(tmp_path / "wake"))
+    box = tmp_path / "box"
+    box.mkdir()
+    wake.check_deleted_without_ack("ses_x", str(box), 10)  # базовая точка
+    wake.check_deleted_without_ack("ses_x", str(box), 9)   # удалено, read нет
+    import json
+    rows = [json.loads(l) for l in
+            open(tmp_path / "wake" / "journal.jsonl", encoding="utf-8")]
+    assert any(r.get("result") == "deleted-without-ack" for r in rows)
+
+
+def test_ack_not_flagged(tmp_path, monkeypatch):
+    monkeypatch.setattr(wake, "WAKE_DIR", str(tmp_path / "wake"))
+    box = tmp_path / "box"
+    (box / "read").mkdir(parents=True)
+    wake.check_deleted_without_ack("ses_y", str(box), 10)
+    # ack: одно письмо ушло в read/, писем стало 9
+    (box / "read" / "one.md").write_text("x", encoding="utf-8")
+    wake.check_deleted_without_ack("ses_y", str(box), 9)
+    import json
+    jpath = tmp_path / "wake" / "journal.jsonl"
+    rows = ([json.loads(l) for l in open(jpath, encoding="utf-8")]
+            if jpath.exists() else [])
+    assert not any(r.get("result") == "deleted-without-ack" for r in rows)
+
+
+def test_forward_keeps_archive_copy(tmp_path, monkeypatch):
+    inbox = tmp_path / "inbox"
+    dead = inbox / "ses_dead3"
+    dead.mkdir(parents=True)
+    (dead / "a.md").write_text("x", encoding="utf-8")
+    reg = tmp_path / "reg.md"
+    reg.write_text("| X | ses_alive3 | a | p | после 404 на ses_dead3 |\n",
+                   encoding="utf-8")
+    monkeypatch.setattr(wake, "INBOX_DIR", str(inbox))
+    monkeypatch.setattr(wake, "FORWARD_ARCHIVE", str(tmp_path / "archive"))
+    monkeypatch.setattr(wake, "PEER_REGISTRY", str(reg))
+    monkeypatch.setattr(wake, "WAKE_DIR", str(tmp_path / "wake"))
+    for _ in range(3):
+        wake.handle_undeliverable("ses_dead3", str(dead), "404")
+    assert (tmp_path / "archive" / "ses_dead3" / "a.md").exists()
+    assert (dead / "forwarded" / "a.md").exists()
+
+
+def test_invite_text_forbids_rm():
+    src = open(os.path.join(BIN, "wake.py"), encoding="utf-8").read()
+    assert "НЕ удаляй" in src
+    assert "ship-mail.sh ack" in src
