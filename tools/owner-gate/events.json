@@ -161,6 +161,15 @@
       ],
       "canon_ref": "AGENTS.md: никаких секретов в репо; секреты — вне репо, файлом 600",
       "secret_file": "vk_group_token"
+    },
+    {
+      "id": "bagfix.mcode-scope",
+      "title": "Граница чистки мёртвых провайдеров: входит ли M Code в контур",
+      "trigger": "Мастерская Багфикс 03.12: слово владельца «удаляй так же енимодел» + «linaliapi - тоже удаляй» исполнено в OpenCode-конфигах, но mcode.jsonc (SSOT M Code) держит 3 мёртвых активными (linaliapi/anymodel/justwoker); исключение И-44 «mcode не тронут» против слова владельца — границу решает владелец (письмо УАС uas-bagfix-anymodel-mcode-gap-1203)",
+      "tools": [
+        "ask_choice"
+      ],
+      "canon_ref": "слово владельца 2026-12-02 (basis: quoted); И-44 (заморозка linaliapi 14.10, «mcode.jsonc не тронут»); УАС uas-bagfix-anymodel-mcode-gap-1203"
     }
   ]
 }
