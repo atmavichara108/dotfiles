@@ -800,9 +800,42 @@ class Broker:
         return {"ok": True, "path": final, "mime": mime, "size": size,
                 "sha256": h.hexdigest(), "id": int(message_id)}
 
-    async def send(self, profile, target, text, entities=None, reply_to=None):
+    async def _allow_reply_inbound(self, prof, profile, target, reply_inbound):
+        """Дверь «ответ на входящее» при read_only (ЦУ 03.12): пропускает
+        только если сообщение reply_inbound существует в диалоге, оно
+        входящее (out=False) и оно ПОСЛЕДНЕЕ в диалоге (значит ответа ещё
+        не было). Повтор — отказ (последнее станет наш ответ)."""
+        if not reply_inbound:
+            _assert_not_read_only(prof)  # прежний полный отказ
+        if prof.get("targeted"):
+            ent = await self._resolve_entity(profile, target)
+        else:
+            ent = self._entity(profile)
+        msg = await self.client.get_messages(ent, ids=int(reply_inbound))
+        if msg is None:
+            raise ValueError(
+                f"reply_inbound {reply_inbound}: сообщение не найдено "
+                "в этом диалоге — отказ")
+        if bool(getattr(msg, "out", False)):
+            raise ValueError(
+                f"reply_inbound {reply_inbound}: это наше исходящее, "
+                "не входящее — отказ")
+        last = None
+        async for m in self.client.iter_messages(ent, limit=1):
+            last = m
+        if last is None or last.id != int(reply_inbound):
+            raise ValueError(
+                f"reply_inbound {reply_inbound}: это не последнее входящее "
+                "(ответ уже дан или пришли новые сообщения) — отказ")
+
+    async def send(self, profile, target, text, entities=None, reply_to=None,
+                   reply_inbound=None):
         prof = self._prof(profile)
-        _assert_not_read_only(prof)
+        if prof.get("read_only"):
+            await self._allow_reply_inbound(prof, profile, target,
+                                            reply_inbound)
+            if reply_to is None and reply_inbound:
+                reply_to = int(reply_inbound)
         if prof.get("targeted"):
             return await self._send_targeted(
                 prof, profile, target, text, entities, reply_to)
@@ -1093,7 +1126,8 @@ class Broker:
                 res = await self.send(profile, req.get("target"),
                                       req.get("text", ""),
                                       req.get("entities"),
-                                      req.get("reply_to"))
+                                      req.get("reply_to"),
+                                      req.get("reply_inbound"))
             elif op == "send_file":
                 res = await self.send_file(profile, req.get("target"),
                                            req.get("path", ""),
