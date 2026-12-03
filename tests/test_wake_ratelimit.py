@@ -61,3 +61,51 @@ def test_mark_increments_same_set_resets_new(tmp_path, monkeypatch):
     wake.mark_wake(sid, "a.md\nb.md\nc.md")
     state = json.load(open(tmp_path / "ratelimit.json", encoding="utf-8"))
     assert state[sid]["n"] == 1  # новый набор — сброс бэкоффа
+
+
+def test_find_successor_from_registry(tmp_path, monkeypatch):
+    reg = tmp_path / "peer-registry.md"
+    reg.write_text(
+        "| Отдел X | ses_new123 | agent | path | note: новая сессия после "
+        "404 на ses_dead456 |\n", encoding="utf-8")
+    monkeypatch.setattr(wake, "PEER_REGISTRY", str(reg))
+    assert wake.find_successor("ses_dead456") == "ses_new123"
+    assert wake.find_successor("ses_unknown") is None
+
+
+def test_undeliverable_forwards_after_threshold(tmp_path, monkeypatch):
+    inbox = tmp_path / "inbox"
+    dead = inbox / "ses_dead"
+    dead.mkdir(parents=True)
+    (dead / "a.md").write_text("письмо 1", encoding="utf-8")
+    (dead / "b.md").write_text("письмо 2", encoding="utf-8")
+    reg = tmp_path / "reg.md"
+    reg.write_text("| X | ses_alive | a | p | после 404 на ses_dead |\n",
+                   encoding="utf-8")
+    monkeypatch.setattr(wake, "INBOX_DIR", str(inbox))
+    monkeypatch.setattr(wake, "PEER_REGISTRY", str(reg))
+    monkeypatch.setattr(wake, "WAKE_DIR", str(tmp_path / "wake"))
+    for _ in range(3):  # порог 3 отказа
+        wake.handle_undeliverable("ses_dead", str(dead), "session not alive (HTTP 404)")
+    alive = inbox / "ses_alive"
+    assert sorted(p.name for p in alive.iterdir()) == ["a.md", "b.md"]
+    fwd = dead / "forwarded"
+    assert sorted(p.name for p in fwd.iterdir()) == ["a.md", "b.md"]
+    # оригиналы не удалены, в корне мёртвого ящика их нет (не спамят)
+    assert not list(dead.glob("*.md"))
+
+
+def test_undeliverable_orphan_without_successor(tmp_path, monkeypatch):
+    inbox = tmp_path / "inbox"
+    dead = inbox / "ses_dead2"
+    dead.mkdir(parents=True)
+    (dead / "a.md").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(wake, "INBOX_DIR", str(inbox))
+    monkeypatch.setattr(wake, "PEER_REGISTRY", str(tmp_path / "none.md"))
+    monkeypatch.setattr(wake, "WAKE_DIR", str(tmp_path / "wake"))
+    for _ in range(3):
+        wake.handle_undeliverable("ses_dead2", str(dead), "404")
+    # письмо осталось в ящике (не удалено), помечено orphan в state
+    assert (dead / "a.md").exists()
+    state = wake._und_load()
+    assert state["ses_dead2"]["orphan"] is True

@@ -22,6 +22,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -114,6 +115,84 @@ def _registry_agent(sid):
     except OSError:
         return None
     return None
+
+
+INBOX_DIR = os.path.expanduser("~/.local/share/ship-mail/inbox")
+
+
+def find_successor(sid):
+    """Преемник мёртвого адреса из peer-registry (УАС 03.12): строка, где
+    упомянут sid, содержит и другой ses_ (новая сессия после 404)."""
+    try:
+        for line in open(PEER_REGISTRY, encoding="utf-8"):
+            if sid not in line:
+                continue
+            others = [s for s in re.findall(r"ses_[A-Za-z0-9]+", line)
+                      if s != sid]
+            if others:
+                return others[0]
+    except OSError:
+        return None
+    return None
+
+
+def _und_path():
+    return os.path.join(WAKE_DIR, "undeliverable.json")
+
+
+def _und_load():
+    try:
+        return json.load(open(_und_path(), encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _und_save(state):
+    os.makedirs(WAKE_DIR, exist_ok=True)
+    path = _und_path()
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False)
+    os.replace(path + ".tmp", path)
+
+
+def handle_undeliverable(sid, box, reason):
+    """404-ящик: после 3 отказов — переадресация преемнику по реестру
+    (копия в его ящик, оригиналы в box/forwarded/) или метка orphan.
+    НИЧЕГО не удаляется; отчёт — один раз (notified)."""
+    state = _und_load()
+    e = state.get(sid) or {"refusals": 0}
+    e["refusals"] = int(e.get("refusals", 0)) + 1
+    if e["refusals"] >= 3 and not e.get("handled"):
+        letters = sorted(f for f in os.listdir(box)
+                         if f.endswith(".md") and os.path.isfile(
+                             os.path.join(box, f)))
+        succ = find_successor(sid)
+        if succ:
+            dst = os.path.join(INBOX_DIR, succ)
+            os.makedirs(dst, mode=0o700, exist_ok=True)
+            fwd_dir = os.path.join(box, "forwarded")
+            os.makedirs(fwd_dir, mode=0o700, exist_ok=True)
+            for f in letters:
+                shutil.copy2(os.path.join(box, f), os.path.join(dst, f))
+                os.replace(os.path.join(box, f), os.path.join(fwd_dir, f))
+            e["successor"] = succ
+            e["forwarded"] = len(letters)
+            journal({"ts": int(time.time()), "sid": sid,
+                     "result": "forwarded", "successor": succ,
+                     "count": len(letters), "reason": reason[:120]})
+            print(f"wake-sweep: {sid} — {len(letters)} писем переадресовано "
+                  f"преемнику {succ} (оригиналы в forwarded/)")
+        else:
+            e["orphan"] = True
+            e["notified"] = True
+            journal({"ts": int(time.time()), "sid": sid,
+                     "result": "orphan", "unread": len(letters),
+                     "reason": reason[:120]})
+            print(f"wake-sweep: {sid} — преемника нет, {len(letters)} писем "
+                  f"помечены orphan (не удаляются)")
+        e["handled"] = True
+    state[sid] = e
+    _und_save(state)
 
 
 def dead_addrs():
@@ -278,6 +357,16 @@ def main(argv):
             ts = entry.get("ts", 0) if isinstance(entry, dict) else entry
             left = int(RATELIMIT - (now - ts))
             print(f"{sid}: {'готов' if left <= 0 else f'пауза {left}с'}")
+        und = _und_load()
+        if und:
+            print("-- недоставленные ящики (видимы, не теряются) --")
+            for sid, e in sorted(und.items()):
+                tail = ""
+                if e.get("successor"):
+                    tail = f" → переадресовано {e.get('forwarded', 0)} писем {e['successor']}"
+                elif e.get("orphan"):
+                    tail = " → orphan (преемника нет, письма в ящике)"
+                print(f"{sid}: отказов {e.get('refusals', 0)}{tail}")
         return 0
     if "--sweep" in argv:
         # Шаг 0 — ожидания: просроченная строка сама пингует адресата письмом
@@ -286,7 +375,7 @@ def main(argv):
         autoping_step()
         # Слаженность без человека: у кого в ящике непрочитанные письма —
         # тех зовём (те же предпроверки и лимит), текст нейтральный.
-        home = os.path.expanduser("~/.local/share/ship-mail/inbox")
+        home = INBOX_DIR
         woken = 0
         dead = dead_addrs()  # реестр говорит «мёртв» → письмо в ящике, зова нет
         if os.path.isdir(home):
@@ -318,6 +407,8 @@ def main(argv):
                              "result": "refused", "reason": reason,
                              "unread": n})
                     print(f"wake-sweep: {sid} {n} писем, но ОТКАЗ: {reason}")
+                    if "not alive" in reason or "404" in reason:
+                        handle_undeliverable(sid, box, reason)
                     continue
                 # Р-116 уточнена словом владельца 2026-11-11 (завал 61 письмо
                 # у живой линии, зов был удержан — канал встал): consuming()
