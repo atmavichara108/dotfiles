@@ -111,6 +111,11 @@ PROFILES = {
         "state_dir": "~/.local/state/hr-tg",
         "targeted": True,
         "chat_scope": True,
+        # СРОЧНО (ЦУ 03.12): аккаунт ограничен Telegram до 10.12 07:19 UTC —
+        # исходящие запрещены ТЕХНИЧЕСКИ, не на честном слове: send/send_file
+        # отказывают в брокере ДО сети. Повторная жалоба = больший срок.
+        # Снятие флага — только по письму ЦУ после снятия ограничения.
+        "read_only": True,
         "allow_dm": True,
         "targets_file": "~/.config/hr-tg/targets.json",
         "group_key": None,          # нет привязки к одному чату
