@@ -181,21 +181,46 @@ def preflight(sid):
     return True, "", d
 
 
-def rate_limited(sid):
+def _ratelimit_state():
     state_file = os.path.join(WAKE_DIR, "ratelimit.json")
     try:
         state = json.load(open(state_file, encoding="utf-8"))
     except Exception:  # noqa: BLE001
         state = {}
-    last = state.get(sid, 0)
+    return state, state_file
+
+
+def rate_limited(sid, unread_set=""):
+    """Лимит повтора ТОГО ЖЕ состояния ящика, не слепая пауза SID.
+
+    Дефект 03.12 (владелец: «сессии простаивают»): слепой 900с на SID
+    глушил уведомление о НОВОМ письме (ЦУ ждал 589с). Теперь: если набор
+    писем изменился — зов идёт сразу; пауза действует только на повтор
+    того же набора. Отметка ставится ТОЛЬКО после успешного зова
+    (mark_wake) — неудача не съедает окно.
+    """
+    state, _ = _ratelimit_state()
+    entry = state.get(sid)
+    if isinstance(entry, dict):
+        last = int(entry.get("ts", 0))
+        prev_set = entry.get("set", "")
+    else:  # совместимость со старым форматом (int ts)
+        last, prev_set = int(entry or 0), ""
+    if unread_set and unread_set != prev_set:
+        return False, 0  # новое письмо — пауза не действует
     if time.time() - last < RATELIMIT:
         return True, int(RATELIMIT - (time.time() - last))
-    state[sid] = int(time.time())
+    return False, 0
+
+
+def mark_wake(sid, unread_set=""):
+    """Зафиксировать успешный зов: ts + набор писем (для rate_limited)."""
+    state, state_file = _ratelimit_state()
+    state[sid] = {"ts": int(time.time()), "set": unread_set}
     os.makedirs(WAKE_DIR, exist_ok=True)
     with open(state_file + ".tmp", "w", encoding="utf-8") as f:
         json.dump(state, f)
     os.replace(state_file + ".tmp", state_file)
-    return False, 0
 
 
 def autoping_step():
@@ -234,7 +259,8 @@ def main(argv):
         except Exception:  # noqa: BLE001
             state = {}
         now = time.time()
-        for sid, ts in sorted(state.items()):
+        for sid, entry in sorted(state.items()):
+            ts = entry.get("ts", 0) if isinstance(entry, dict) else entry
             left = int(RATELIMIT - (now - ts))
             print(f"{sid}: {'готов' if left <= 0 else f'пауза {left}с'}")
         return 0
@@ -288,16 +314,17 @@ def main(argv):
                     journal({"ts": int(time.time()), "sid": sid,
                              "result": "stale-consumer", "reason": "read несвежий, зов всё равно идёт (Р-116/Р-122)",
                              "unread": n})
-                limited, left = rate_limited(sid)
+                first = sorted(f for f in os.listdir(box)
+                               if f.endswith(".md") and os.path.isfile(
+                                   os.path.join(box, f)))
+                set_key = "\n".join(first)
+                limited, left = rate_limited(sid, set_key)
                 if limited:
                     journal({"ts": int(time.time()), "sid": sid,
                              "result": "limited", "reason": f"пауза {left}с",
                              "unread": n})
                     print(f"wake-sweep: {sid} {n} писем, лимит ({left}с)")
                     continue
-                first = sorted(f for f in os.listdir(box)
-                               if f.endswith(".md") and os.path.isfile(
-                                   os.path.join(box, f)))
                 letter = first[0] if first else ""
                 tail = (f" Первое письмо: {letter}." if letter else "")
                 text = (f"ship-mail: у тебя {n} непрочитанных писем в ящике."
@@ -308,6 +335,7 @@ def main(argv):
                          "result": "ok" if rc == 0 else "failed",
                          "reason": f"rc={rc}", "unread": n})
                 if rc == 0:
+                    mark_wake(sid, set_key)  # окно тратит только успех
                     woken += 1
         print(f"wake-sweep: разбужено {woken}")
         return 0
@@ -335,13 +363,16 @@ def main(argv):
                  "reason": reason, "text_len": len(text)})
         print(f"wake: ОТКАЗ (не слепой повтор): {reason}")
         return 1
-    limited, left = rate_limited(sid)
+    limited, left = rate_limited(sid, "")
     if limited:
         journal({"ts": int(time.time()), "sid": sid,
                  "result": "rate-limited", "wait": left, "text_len": len(text)})
         print(f"wake: лимит — один зов на SID за {RATELIMIT}с, осталось {left}с")
         return 1
-    return _send(sid, text, agent_note=d.get("agent_note", ""))
+    rc = _send(sid, text, agent_note=d.get("agent_note", ""))
+    if rc == 0:
+        mark_wake(sid, "")
+    return rc
 
 
 def _send(sid, text, agent_note=""):
