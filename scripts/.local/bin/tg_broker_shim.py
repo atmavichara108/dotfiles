@@ -12,8 +12,64 @@ iter_messages, add_event_handler, get_entity), внутри — запросы �
 """
 import asyncio
 import datetime as _dt
+import json
+import os
 import sys
 import threading
+
+
+def _watch_state_path(profile):
+    return os.path.expanduser(f"~/.local/state/{profile}-tg/watch-last.json")
+
+
+def _load_last_id(profile):
+    """Последний доставленный id по каналу: переживает рестарт сторожа и
+    брокера (инцидент 02.12 — тишина без догона после обрыва/рестарта)."""
+    try:
+        with open(_watch_state_path(profile), encoding="utf-8") as f:
+            return int(json.load(f).get("last_id", 0))
+    except Exception:  # noqa: BLE001 — нет файла/битый = начинаем с нуля
+        return 0
+
+
+def _init_last_id(bc, profile, target, last_id):
+    """Инициализация позиции при первом старте (state-файла нет): текущий
+    максимум чата через read(limit=1). Без неё разрыв до первого события
+    уходит live-only — дефект пробы 2 (ЦУ 03.12). Ошибка → 0: позиция
+    запишется первым живым событием."""
+    if last_id:
+        return last_id
+    try:
+        res = bc.call("read", profile=profile, target=target, limit=1)
+        msgs = res.get("messages") or []
+        if msgs:
+            newest = max(int(m.get("id", 0)) for m in msgs)
+            sys.stderr.write(
+                f"tg-shim: init {profile} target={target} → last_id={newest}\n")
+            return newest
+        sys.stderr.write(
+            f"tg-shim: init {profile} target={target} → пусто "
+            f"(ok={res.get('ok')}, error={res.get('error')})\n")
+    except Exception as exc:  # noqa: BLE001 — брокер/сеть недоступны
+        sys.stderr.write(
+            f"tg-shim: init {profile} target={target} → ошибка "
+            f"{type(exc).__name__}: {exc}\n")
+    return 0
+
+
+def _save_last_id(profile, last_id):
+    """Атомарно (tmp+replace), файл 0600. Ошибка не фатальна: потеря =
+    повторный догон при следующем watch, а не потеря событий."""
+    path = _watch_state_path(profile)
+    tmp = path + ".tmp"
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"last_id": int(last_id)}, f)
+        os.replace(tmp, path)
+        os.chmod(path, 0o600)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 class _Sender:
@@ -251,7 +307,17 @@ class BrokerClient:
     def _target_for(self, entity=None):
         import tg_profile
         prof = tg_profile.profile(self._profile)
-        return "chat" if prof.get("chat_scope") else None
+        if prof.get("chat_scope"):
+            return "chat"
+        # Топиковый профиль: watch/read с target="chat" в брокере — отказ
+        # («нужен явный топик»), поэтому у ssa/serp/dv не было ни state,
+        # ни live через pump (проба 3). Единственный разрешённый топик —
+        # единственный осмысленный дефолт.
+        for key in ("read_topics", "allowed_topics"):
+            topics = prof.get(key)
+            if topics and len(topics) == 1:
+                return next(iter(topics))
+        return None
 
     async def get_messages(self, entity, limit=20, min_id=0, reply_to=None,
                            **kwargs):  # noqa: ANN001
@@ -282,16 +348,43 @@ class BrokerClient:
             prof = self._profile
 
             def pump():
-                # Переподключение: рестарт брокера не должен тихо убивать поток
-                # событий (иначе сторож жив, а сообщения не приходят).
+                # Переподключение с догоном: при каждом watch передаём min_id =
+                # последний доставленный id (переживает рестарт сторожа и
+                # брокера); брокер отдаёт пропущенное с catchup:true, затем live.
                 import time as _time
+                last_id = _load_last_id(prof)
+                if last_id == 0:
+                    last_id = _init_last_id(self._bc, prof,
+                                            target if target else "chat",
+                                            last_id)
+                    if last_id:
+                        _save_last_id(prof, last_id)
                 while True:
                     try:
+                        sys.stderr.write(
+                            f"tg-shim: watch {prof} target="
+                            f"{target if target else 'chat'} min_id={last_id}\n")
                         for ev in self._bc.watch(
-                                profile=prof, target=target if target else "chat"):
+                                profile=prof, target=target if target else "chat",
+                                min_id=last_id):
+                            if ev.get("ok") is False:
+                                sys.stderr.write(
+                                    f"tg-shim: watch {prof} отказ брокера: "
+                                    f"{ev.get('error')}\n")
+                                break  # к ретраю через sleep 2
+                            if ev.get("event") == "catchup_error":
+                                sys.stderr.write(
+                                    f"tg-shim: догон {prof} не удался: "
+                                    f"{ev.get('error')} (live продолжается)\n")
+                                continue
                             row = ev.get("row") or {}
                             msg = Message(row, bool(ev.get("out")))
-                            mid = getattr(msg, "id", "?")
+                            mid = getattr(msg, "id", None)
+                            if isinstance(mid, int) and mid <= last_id:
+                                continue  # дубль: backlog/live пересечение
+                            if ev.get("catchup"):
+                                sys.stderr.write(
+                                    f"tg-shim: catchup {prof} id={mid}\n")
                             for h in list(self._handlers):
                                 try:
                                     res = h(_Event(msg))
@@ -303,6 +396,9 @@ class BrokerClient:
                                     fut.add_done_callback(
                                         lambda f, _h=h, _mid=mid:
                                         _on_handler_done(f, _h, _mid))
+                            if isinstance(mid, int):
+                                last_id = mid
+                                _save_last_id(prof, last_id)
                     except Exception:  # брокер недоступен — пауза и ретрай, как было
                         pass
                     _time.sleep(2)

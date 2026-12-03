@@ -54,15 +54,20 @@ def call(op, timeout=60, **kwargs):
         s.close()
 
 
-def watch(profile="ssa", target="chat", timeout=None):
-    """Генератор входящих событий: {"event":"message","profile":..,"row":..}."""
+def watch(profile="ssa", target="chat", timeout=None, min_id=0):
+    """Генератор входящих событий: {"event":"message","profile":..,"row":..}.
+
+    min_id>0 — брокер сначала отдаёт пропущенное (id>min_id) с пометкой
+    catchup:true, затем live: обрыв потока/рестарт больше не даёт тишины.
+    """
     path = sock_path()
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     if timeout is not None:
         s.settimeout(timeout)
     s.connect(path)
     s.sendall((json.dumps({"op": "watch", "profile": profile,
-                           "target": target}) + "\n").encode())
+                           "target": target, "min_id": int(min_id or 0)})
+               + "\n").encode())
     buf = b""
     try:
         while True:

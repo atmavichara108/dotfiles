@@ -323,26 +323,53 @@ def _run_via_broker(topic, target):
                 sys.exit(f"tg-guard: топика {topic} нет в группе "
                          f"(есть: {sorted(known)}) — отказ")
 
-        last = _last_journaled(topic)
-        if last:
-            res = tg_broker_client.call("read", profile=prof, target=target,
-                                        limit=500, min_id=last)
-            rows = (res.get("messages") or []) if res.get("ok") else []
-            for m in rows:
-                _process(m.get("row") or {}, bool(m.get("out")), me_name, state)
-            sys.stderr.write(f"tg-guard: догон топика {topic} с id>{last}: "
-                             f"{len(rows)}\n")
+        # Общий механизм догона (ЦУ 03.12, проба 3-бис): один источник правды
+        # для всех пяти каналов — watch(min_id) брокера + state-файл шима.
+        # Частный read-догон убран. Позиция: state-файл; при первом запуске —
+        # журнальная (миграция), далее — текущий максимум чата.
+        import tg_broker_shim as _shim
+        last_id = _shim._load_last_id(prof)
+        if last_id == 0:
+            last_id = _last_journaled(topic)  # миграция с журнальной позиции
+        if last_id == 0:
+            last_id = _shim._init_last_id(tg_broker_client, prof, target, 0)
+        if last_id:
+            _shim._save_last_id(prof, last_id)
+        watch_state = {"last_id": last_id}
 
         queue: asyncio.Queue = asyncio.Queue()
 
         def pump():
-            try:
-                for ev in tg_broker_client.watch(profile=prof, target=target):
-                    loop.call_soon_threadsafe(queue.put_nowait, ev)
-            except Exception as exc:  # noqa: BLE001
-                loop.call_soon_threadsafe(queue.put_nowait,
-                                          {"event": "error",
-                                           "error": repr(exc)})
+            # Переподключение внутри pump (как в общем шиме): обрыв/рестарт
+            # брокера → ретрай через 2с с min_id = последняя доставленная
+            # позиция. EOF watch без исключения — тоже к ретраю (раньше это
+            # была тишина: pump завершался, события не шли).
+            import time as _time
+            while not stop.is_set():
+                try:
+                    sys.stderr.write(
+                        f"tg-guard: watch {prof} target={target} "
+                        f"min_id={watch_state['last_id']}\n")
+                    for ev in tg_broker_client.watch(
+                            profile=prof, target=target,
+                            min_id=watch_state["last_id"]):
+                        if ev.get("ok") is False:
+                            sys.stderr.write(
+                                f"tg-guard: watch отказ: {ev.get('error')}\n")
+                            break
+                        if ev.get("event") == "catchup_error":
+                            sys.stderr.write(
+                                f"tg-guard: догон не удался: "
+                                f"{ev.get('error')}\n")
+                            continue
+                        loop.call_soon_threadsafe(queue.put_nowait, ev)
+                except Exception as exc:  # noqa: BLE001
+                    loop.call_soon_threadsafe(queue.put_nowait,
+                                              {"event": "error",
+                                               "error": repr(exc)})
+                    return
+                if not stop.is_set():
+                    _time.sleep(2)
 
         import threading
         threading.Thread(target=pump, name="broker-watch", daemon=True).start()
@@ -359,7 +386,16 @@ def _run_via_broker(topic, target):
                 sys.stderr.write("tg-guard: поток брокера оборван "
                                  f"({ev.get('error')}) -> exit(75)\n")
                 return 75
-            _process(ev.get("row") or {}, bool(ev.get("out")), me_name, state)
+            row = ev.get("row") or {}
+            mid = row.get("id")
+            if isinstance(mid, int) and mid <= watch_state["last_id"]:
+                continue  # дубль: backlog/live пересечение (общая дедупликация)
+            if ev.get("catchup"):
+                sys.stderr.write(f"tg-guard: catchup id={mid}\n")
+            _process(row, bool(ev.get("out")), me_name, state)
+            if isinstance(mid, int):
+                watch_state["last_id"] = mid
+                _shim._save_last_id(prof, mid)
         sys.stderr.write(f"tg-guard: остановка (сигнал), событий={state['seen']} "
                          f"woken={state['woken']}\n")
         return 0
