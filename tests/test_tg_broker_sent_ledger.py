@@ -104,3 +104,41 @@ def test_send_refused_writes_ledger_and_releases(monkeypatch, tmp_path):
     assert rows[0]["delivery"] == "failed"
     assert rows[0]["message_id"] is None
     assert calls["reserve"] == 1 and calls["release"] == 1  # слот возвращён
+
+
+def test_counter_moves_only_on_success(monkeypatch, tmp_path):
+    mod, b, _ = _mk(monkeypatch, tmp_path)
+    # реальный клапан, но счётчик/состояние — во временном каталоге
+    monkeypatch.setattr(mod, "HR_STATE_DIR", str(tmp_path / "hr-tg"))
+    monkeypatch.setattr(mod, "SEND_COUNTER_PATH",
+                        str(tmp_path / "hr-tg" / "send-counter.json"))
+
+    async def _resolve(profile, target):
+        return -100999
+
+    b._resolve_entity = _resolve
+
+    class _Ok:
+        async def send_message(self, ent, text, reply_to=None, **kw):
+            return types.SimpleNamespace(id=1)
+
+    b.client = _Ok()
+    asyncio.run(b.send("hr", "@a", "раз"))  # успех → +1
+
+    def counter():
+        return json.load(open(tmp_path / "hr-tg" / "send-counter.json",
+                              encoding="utf-8"))
+
+    c1 = counter()
+    val = sum(c1.values())
+    assert val == 1, c1
+
+    class _Fail:
+        async def send_message(self, ent, text, reply_to=None, **kw):
+            raise RuntimeError("CHAT_WRITE_FORBIDDEN")
+
+    b.client = _Fail()
+    with pytest.raises(RuntimeError):
+        asyncio.run(b.send("hr", "@b", "два"))  # отказ → счётчик не вырос
+    val2 = sum(counter().values())
+    assert val2 == val, f"отказ съел квоту: {val} → {val2}"

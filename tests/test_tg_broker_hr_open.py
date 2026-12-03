@@ -29,6 +29,16 @@ tg_profile = _load("tg_profile_open", os.path.join(BIN, "tg_profile.py"))
 tg_broker = _load("tg_broker_open", os.path.join(BIN, "tg-broker.py"))
 
 
+import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True)
+def _isolate_state(tmp_path, monkeypatch):
+    """Живой ~/.local/state/<profile>-tg/ тесты не трогают НИКОГДА."""
+    for prof in tg_broker.tg_profile.PROFILES.values():
+        monkeypatch.setitem(prof, "state_dir", str(tmp_path / "state"))
+
+
 def _mk_broker():
     b = tg_broker.Broker.__new__(tg_broker.Broker)
     b.profiles = {n: {"def": p, "env": {}}

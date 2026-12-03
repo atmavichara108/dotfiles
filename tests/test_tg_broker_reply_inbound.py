@@ -21,6 +21,15 @@ def _load(name, path):
 tg_broker = _load("tg_broker_ri2", os.path.join(BIN, "tg-broker.py"))
 
 
+import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True)
+def _isolate_state(tmp_path, monkeypatch):
+    for prof in tg_broker.tg_profile.PROFILES.values():
+        monkeypatch.setitem(prof, "state_dir", str(tmp_path / "state"))
+
+
 def test_reply_inbound_sets_reply_to(monkeypatch):
     monkeypatch.setattr(tg_broker, "_reserve_send_slot", lambda: True)
     monkeypatch.setattr(tg_broker, "_release_send_slot", lambda: True)
