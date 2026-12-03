@@ -247,6 +247,16 @@ def _row(msg, profile):
     }
 
 
+def _assert_not_read_only(prof):
+    """Технический read-only профиля (СРОЧНО, ЦУ 03.12): исходящие
+    запрещены ДО сети — между нами и эскалацией ограничения Telegram
+    не должна стоять только дисциплина вызовов."""
+    if prof.get("read_only"):
+        raise ValueError(
+            f"профиль {prof['name']}: исходящие отключены "
+            "(ограничение Telegram до 10.12 07:19 UTC)")
+
+
 def _entities_from_dicts(items):
     """Разметка, переданная клиентом как список dict'ов → объекты Telethon.
 
@@ -694,6 +704,7 @@ class Broker:
 
     async def send(self, profile, target, text, entities=None, reply_to=None):
         prof = self._prof(profile)
+        _assert_not_read_only(prof)
         if prof.get("targeted"):
             return await self._send_targeted(
                 prof, profile, target, text, entities, reply_to)
@@ -733,6 +744,7 @@ class Broker:
 
     async def send_file(self, profile, target, path, caption=None):
         prof = self._prof(profile)
+        _assert_not_read_only(prof)
         if prof.get("targeted"):
             return await self._send_file_targeted(
                 prof, profile, target, path, caption)
