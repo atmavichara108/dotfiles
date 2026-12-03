@@ -83,6 +83,7 @@ def test_undeliverable_forwards_after_threshold(tmp_path, monkeypatch):
     reg.write_text("| X | ses_alive | a | p | после 404 на ses_dead |\n",
                    encoding="utf-8")
     monkeypatch.setattr(wake, "INBOX_DIR", str(inbox))
+    monkeypatch.setattr(wake, "FORWARD_ARCHIVE", str(tmp_path / "archive"))
     monkeypatch.setattr(wake, "PEER_REGISTRY", str(reg))
     monkeypatch.setattr(wake, "WAKE_DIR", str(tmp_path / "wake"))
     for _ in range(3):  # порог 3 отказа
@@ -101,6 +102,7 @@ def test_undeliverable_orphan_without_successor(tmp_path, monkeypatch):
     dead.mkdir(parents=True)
     (dead / "a.md").write_text("x", encoding="utf-8")
     monkeypatch.setattr(wake, "INBOX_DIR", str(inbox))
+    monkeypatch.setattr(wake, "FORWARD_ARCHIVE", str(tmp_path / "archive"))
     monkeypatch.setattr(wake, "PEER_REGISTRY", str(tmp_path / "none.md"))
     monkeypatch.setattr(wake, "WAKE_DIR", str(tmp_path / "wake"))
     for _ in range(3):
