@@ -59,7 +59,9 @@ def journal(row):
     row = dict(row)
     row.setdefault("ts", int(time.time()))
     import fcntl
-    with open(JOURNAL, "a", encoding="utf-8") as f:  # NUL-байт от concurrent-write
+    path = os.path.join(WAKE_DIR, "journal.jsonl")  # путь от WAKE_DIR (тесты)
+    os.makedirs(WAKE_DIR, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:  # NUL-байт от concurrent-write
         fcntl.flock(f.fileno(), fcntl.LOCK_EX)
         try:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -118,6 +120,7 @@ def _registry_agent(sid):
 
 
 INBOX_DIR = os.path.expanduser("~/.local/share/ship-mail/inbox")
+FORWARD_ARCHIVE = os.path.expanduser("~/.local/state/ship-mail/forward-archive")
 
 
 def find_successor(sid):
@@ -155,6 +158,45 @@ def _und_save(state):
     os.replace(path + ".tmp", path)
 
 
+def _sweep_state():
+    path = os.path.join(WAKE_DIR, "sweep-state.json")
+    try:
+        return json.load(open(path, encoding="utf-8")), path
+    except Exception:  # noqa: BLE001
+        return {}, path
+
+
+def _read_count(box):
+    rd = os.path.join(box, "read")
+    try:
+        return len([f for f in os.listdir(rd) if f.endswith(".md")])
+    except OSError:
+        return 0
+
+
+def check_deleted_without_ack(sid, box, n_now):
+    """Дефект 03.12 (УАС): получатель удалял письма rm вместо ack —
+    ящик таял молча, ack-записей нет. Признак: писем стало меньше, а
+    read/ не вырос. Одна строка в журнал делает дефект видимым сразу."""
+    state, path = _sweep_state()
+    e = state.get(sid) or {}
+    prev_n = e.get("last_n")
+    prev_read = int(e.get("last_read", 0))
+    read_now = _read_count(box)
+    if prev_n is not None and n_now < prev_n and read_now <= prev_read:
+        journal({"ts": int(time.time()), "sid": sid,
+                 "result": "deleted-without-ack", "unread": n_now,
+                 "prev_unread": prev_n, "read_now": read_now,
+                 "read_prev": prev_read})
+        print(f"wake-sweep: {sid} — писем {n_now} из {prev_n}, read не вырос "
+              f"({prev_read}→{read_now}): УДАЛЕНИЕ БЕЗ ACK")
+    state[sid] = {"last_n": n_now, "last_read": read_now}
+    os.makedirs(WAKE_DIR, exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    os.replace(path + ".tmp", path)
+
+
 def handle_undeliverable(sid, box, reason):
     """404-ящик: после 3 отказов — переадресация преемнику по реестру
     (копия в его ящик, оригиналы в box/forwarded/) или метка orphan.
@@ -172,8 +214,11 @@ def handle_undeliverable(sid, box, reason):
             os.makedirs(dst, mode=0o700, exist_ok=True)
             fwd_dir = os.path.join(box, "forwarded")
             os.makedirs(fwd_dir, mode=0o700, exist_ok=True)
+            archive = os.path.join(FORWARD_ARCHIVE, sid)
+            os.makedirs(archive, mode=0o700, exist_ok=True)
             for f in letters:
                 shutil.copy2(os.path.join(box, f), os.path.join(dst, f))
+                shutil.copy2(os.path.join(box, f), os.path.join(archive, f))
                 os.replace(os.path.join(box, f), os.path.join(fwd_dir, f))
             e["successor"] = succ
             e["forwarded"] = len(letters)
@@ -399,6 +444,7 @@ def main(argv):
                 n = len([f for f in os.listdir(box)
                          if f.endswith(".md") and os.path.isfile(
                              os.path.join(box, f))])
+                check_deleted_without_ack(sid, box, n)
                 if n == 0:
                     continue
                 ok, reason, sess = preflight(sid)
@@ -435,7 +481,10 @@ def main(argv):
                 tail = (f" Первое письмо: {letter}." if letter else "")
                 text = (f"ship-mail: у тебя {n} непрочитанных писем в ящике."
                         f" Прочти первым шагом хода (ship-mail.sh inbox), "
-                        f"обработай и ack.{tail}")
+                        f"обработай и ack.{tail}"
+                        f" Письма НЕ удаляй: снятие — только "
+                        f"ship-mail.sh ack {sid} <файл> (перемещает в read/), "
+                        f"не rm.")
                 rc = _send(sid, text, agent_note=(sess or {}).get("agent_note", ""))
                 journal({"ts": int(time.time()), "sid": sid,
                          "result": "ok" if rc == 0 else "failed",
