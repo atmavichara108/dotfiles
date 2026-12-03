@@ -7,58 +7,11 @@
       "options": {
         "baseURL": "http://localhost:3000/v1"
       },
-      "models": ["free-code", "free-general", "free-vision"]
-    },
-    "linaliapi": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "LinaliAPI",
-      "options": {
-        "baseURL": "https://api.linaliapi.com/v1"
-      },
-      "models": {
-        "anthropic/claude-opus-5": {
-          "name": "Claude Opus 5",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        },
-        "openai/gpt-5.6-sol": {
-          "name": "GPT-5.6 Sol",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        },
-        "openai/gpt-5.6-luna": {
-          "name": "GPT-5.6 Luna",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        },
-        "google/gemini-3.8-flash": {
-          "name": "Gemini 3.8 Flash",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        },
-        "z-ai/glm-5.3": {
-          "name": "GLM 5.3",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        },
-        "deepseek/deepseek-v4-pro": {
-          "name": "DeepSeek V4 Pro",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        }
-      }
+      "models": [
+        "free-code",
+        "free-general",
+        "free-vision"
+      ]
     },
     "amd-radeon": {
       "npm": "@ai-sdk/openai-compatible",
@@ -118,78 +71,6 @@
         }
       }
     },
-    "anymodel": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "AnyModel",
-      "options": {
-        "baseURL": "https://anymodel.org/v1"
-      },
-      "models": {
-        "am/free": {
-          "name": "Free Auto-Router",
-          "attachment": false,
-          "reasoning": false,
-          "tool_call": false,
-          "temperature": false
-        },
-        "am/nemotron-3-ultra-550b-a55b": {
-          "name": "Nemotron 3 Ultra (Free)",
-          "attachment": false,
-          "reasoning": true,
-          "tool_call": false,
-          "temperature": true
-        },
-        "cc/claude-opus-5": {
-          "name": "Claude Opus 5",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        },
-        "cx/gpt-6-astra": {
-          "name": "GPT-6 Astra",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        },
-        "cx/gpt-6-luna": {
-          "name": "GPT-6 Luna",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        },
-        "cx/gpt-6-sol": {
-          "name": "GPT-6 Sol",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        },
-        "cx/gpt-5.6-sol": {
-          "name": "GPT-5.6 Sol",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        },
-        "cc/claude-sonnet-5": {
-          "name": "Claude Sonnet 5",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        },
-        "kmc/k3": {
-          "name": "Kimi K3",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        }
-      }
-    },
     "apinex": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "Apinex",
@@ -199,22 +80,6 @@
       "models": {
         "free/claude-opus-4.6": {
           "name": "Claude Opus 4.6 (Free)",
-          "attachment": true,
-          "reasoning": true,
-          "tool_call": true,
-          "temperature": true
-        }
-      }
-    },
-    "justwoker": {
-      "npm": "@ai-sdk/anthropic",
-      "name": "JustDoWork",
-      "options": {
-        "baseURL": "https://api.justwoker.icu/v1"
-      },
-      "models": {
-        "claude-opus-4-8": {
-          "name": "Claude Opus 4.8",
           "attachment": true,
           "reasoning": true,
           "tool_call": true,
