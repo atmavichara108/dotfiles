@@ -221,6 +221,23 @@ def test_shim_init_last_id_reads_chat_max(tmp_path, monkeypatch):
     assert shim._init_last_id(_Dead(), "serp", 186, 0) == 0
 
 
+def test_shim_target_for_topic_profiles():
+    shim = _load("tg_broker_shim_test3", os.path.join(BIN, "tg_broker_shim.py"))
+
+    def mk(profile):
+        obj = shim.BrokerClient.__new__(shim.BrokerClient)
+        obj._profile = profile
+        return obj
+
+    # топиковые профили: единственный разрешённый топик (не None → не "chat")
+    assert mk("serp")._target_for() == 186
+    assert mk("dv")._target_for() == 1399
+    assert mk("ssa")._target_for() == 33   # read_topics=None → allowed_topics
+    # chat_scope: весь чат
+    assert mk("portal")._target_for() == "chat"
+    assert mk("trademind")._target_for() == "chat"
+
+
 def test_shim_state_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     shim = _load("tg_broker_shim_test", os.path.join(BIN, "tg_broker_shim.py"))
