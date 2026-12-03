@@ -37,3 +37,27 @@ def test_legacy_int_state_compatible(tmp_path, monkeypatch):
     with open(tmp_path / "ratelimit.json", "w", encoding="utf-8") as f:
         json.dump(state, f)
     assert wake.rate_limited("ses_old", "a.md") == (False, 0)
+
+
+def test_backoff_grows_and_caps():
+    # 15м → 30м → 1ч → 2ч → 4ч → 6ч (потолок)
+    assert wake._backoff(1) == 900
+    assert wake._backoff(2) == 1800
+    assert wake._backoff(3) == 3600
+    assert wake._backoff(4) == 7200
+    assert wake._backoff(5) == 14400
+    assert wake._backoff(6) == 21600
+    assert wake._backoff(9) == 21600
+
+
+def test_mark_increments_same_set_resets_new(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(wake, "WAKE_DIR", str(tmp_path))
+    sid = "ses_bk"
+    wake.mark_wake(sid, "a.md\nb.md")
+    wake.mark_wake(sid, "a.md\nb.md")
+    state = json.load(open(tmp_path / "ratelimit.json", encoding="utf-8"))
+    assert state[sid]["n"] == 2  # тот же набор — растёт
+    wake.mark_wake(sid, "a.md\nb.md\nc.md")
+    state = json.load(open(tmp_path / "ratelimit.json", encoding="utf-8"))
+    assert state[sid]["n"] == 1  # новый набор — сброс бэкоффа

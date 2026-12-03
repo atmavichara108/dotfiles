@@ -36,6 +36,14 @@ PEER_REGISTRY = os.path.expanduser(
 WAKE_DIR = os.path.expanduser("~/.local/state/opencode/wake")
 JOURNAL = os.path.join(WAKE_DIR, "journal.jsonl")
 RATELIMIT = int(os.environ.get("WAKE_RATELIMIT_SEC", "900"))
+RATELIMIT_MAX = int(os.environ.get("WAKE_RATELIMIT_MAX_SEC", "21600"))
+
+
+def _backoff(n):
+    """Экспоненциальный бэкофф повторов одного и того же набора писем:
+    15м → 30м → 1ч → 2ч → 4ч → 6ч (потолок). Сессия, которая не читает
+    ящик, получает редкие напоминания, а не спам каждые 15 минут."""
+    return min(RATELIMIT * (2 ** max(0, n - 1)), RATELIMIT_MAX)
 # Реестр ожиданий: путь задаётся явно — wake.py не зависит от cwd сессии.
 WAITS_PY = os.environ.get("SHIP_MAIL_WAITS_PY") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "waits.py")
@@ -204,19 +212,26 @@ def rate_limited(sid, unread_set=""):
     if isinstance(entry, dict):
         last = int(entry.get("ts", 0))
         prev_set = entry.get("set", "")
+        n = int(entry.get("n", 1))
     else:  # совместимость со старым форматом (int ts)
-        last, prev_set = int(entry or 0), ""
+        last, prev_set, n = int(entry or 0), "", 1
     if unread_set and unread_set != prev_set:
         return False, 0  # новое письмо — пауза не действует
-    if time.time() - last < RATELIMIT:
-        return True, int(RATELIMIT - (time.time() - last))
+    wait = _backoff(n) - (time.time() - last)
+    if wait > 0:
+        return True, int(wait)
     return False, 0
 
 
 def mark_wake(sid, unread_set=""):
     """Зафиксировать успешный зов: ts + набор писем (для rate_limited)."""
     state, state_file = _ratelimit_state()
-    state[sid] = {"ts": int(time.time()), "set": unread_set}
+    prev = state.get(sid)
+    if isinstance(prev, dict) and unread_set and prev.get("set") == unread_set:
+        n = int(prev.get("n", 1)) + 1  # тот же набор — следующий бэкофф
+    else:
+        n = 1
+    state[sid] = {"ts": int(time.time()), "set": unread_set, "n": n}
     os.makedirs(WAKE_DIR, exist_ok=True)
     with open(state_file + ".tmp", "w", encoding="utf-8") as f:
         json.dump(state, f)
