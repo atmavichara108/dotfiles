@@ -99,6 +99,20 @@ PROFILES = {
         "group_default": "-1003606744594",
         "journal": "journal.jsonl",
     },
+    "training": {
+        "name": "training",
+        # Вторая группа «💻 Препарыночная Training» — учебный канал, куда
+        # наставник просит присылать разборы (слово владельца 05.12.2026).
+        "env_file": "~/.config/portal-tg/tg.env",
+        "session": "~/.local/state/tg-auth/account.session",
+        "state_dir": "~/.local/state/training-tg",
+        "group_key": "TRAINING_GROUP_ID",
+        "chat_scope": True,
+        "allowed_topics": None,
+        "read_topics": None,
+        "group_default": "-1004434040445",
+        "journal": "journal.jsonl",
+    },
     "hr": {
         "name": "hr",
         # Платформа recruiting-hr: множество целевых адресов (чаты резюме,
