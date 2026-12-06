@@ -1,0 +1,15 @@
+[Unit]
+Description=releases-serve — HTTPS-раздача каталога релизов (Tailscale Serve, 127.0.0.1:8080)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/dotfiles/scripts/.local/bin/releases-serve.py --root %h/Projects/SSA/products/seo-outreach/dist --port 8080
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
