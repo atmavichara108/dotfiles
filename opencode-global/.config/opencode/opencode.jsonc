@@ -16,8 +16,9 @@
   "compaction": { "buffer": "20%" },
   "agent": {},
   "agents": {},
-  // Ротатор v2: маршрутизация по таблице (спека dotfiles/docs/specs/rotator-v2-plugin-and-pins.md).
-  "plugins": ["./plugins/rotator-router.ts"],
+  // Ротатор v2 (rotator-router.ts) — автозагрузка каталогом ~/.config/opencode/plugins/
+  // (V2; так же грузятся tree-hygiene и др.). Строка plugins: с путём-файлом даёт
+  // WARN «configured plugin path must be a directory» — не нужна.
   "experimental": { "todo": true, "image_generate": true, "artifacts": true },
   "mcp": {
     "owner-gate": {
