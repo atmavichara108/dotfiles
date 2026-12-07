@@ -1,7 +1,7 @@
 ---
 description: "system-ops: approval-gated high-risk host apply planner"
 mode: subagent
-model: newapi/free-code
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.1
 steps: 50
 permission:

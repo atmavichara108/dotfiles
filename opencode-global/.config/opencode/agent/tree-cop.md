@@ -1,7 +1,7 @@
 ---
 description: Коп чистоты дерева и preflight выкладки. Зовётся на параллельных сессиях и /ship. Preflight — коп; сам switch/merge/push и удаление ветки — только primary.
 mode: subagent
-model: newapi/free-code
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.1
 steps: 40
 permission:

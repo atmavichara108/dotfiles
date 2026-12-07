@@ -1,7 +1,7 @@
 ---
 description: "Senior-dev — субагент разработки Офиса Серплюкс: код, тесты, багфиксы в serp с живым прогоном; отчитывается Serp-office. Красная линия: credentials.json не читать НИКОГДА."
 mode: subagent
-model: newapi/free-code
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.2
 steps: 60
 permission:
