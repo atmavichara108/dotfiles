@@ -1,7 +1,7 @@
 ---
 description: Специалист по файловым операциям dotfiles. Массовый stow, реструктуризация пакетов, исправление дрейфа, создание симлинков, миграция конфигов из ~/.config в dotfiles.
 mode: subagent
-model: newapi/free-general
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.1
 steps: 50
 permission:

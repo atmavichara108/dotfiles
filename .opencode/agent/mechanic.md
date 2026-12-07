@@ -1,7 +1,7 @@
 ---
 description: "Мастерская Багфикс (Mechanic) — primary потока оперативного ремонта: инциденты INC, багфиксы на лету, метод incident-fix. Чинит сломанное, создаёт — Инженерный Центр (Master-enginer)."
 mode: primary
-model: newapi/free-code
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.1
 steps: 60
 permission:

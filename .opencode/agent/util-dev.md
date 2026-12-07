@@ -1,7 +1,7 @@
 ---
 description: Специалист по утилитам. Макросы, нотификации (dunst), rofi-меню, sxhkd, btop, neofetch, wal, weathr.
 mode: subagent
-model: newapi/free-code
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.1
 steps: 40
 permission:

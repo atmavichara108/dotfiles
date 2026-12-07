@@ -1,7 +1,7 @@
 ---
 description: "Служитель Обсидиан — субагент разработчика плагинов Обсидиан (TypeScript): пишет и переписывает плагины в песочнице волта; не трогает код приложений Корабля. Канон: Р-016, мандат obsidian-plugin-agent-20261025."
 mode: subagent
-model: newapi/free-code
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.1
 steps: 50
 permission:

@@ -1,7 +1,7 @@
 ---
 description: "Университет Агентских Систем (УАС) — Professor: primary ведомства-куратора агентского контура: стандарты, реестры, роутинг, каталог провайдеров. Слово владельца — только через него в канон."
 mode: primary
-model: newapi/free-general
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.2
 steps: 60
 permission:
