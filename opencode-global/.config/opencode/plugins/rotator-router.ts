@@ -27,6 +27,7 @@ type Routing = {
   agentRoles: Record<string, string>
   candidates: Record<string, Candidate[]>
   classifier: ModelRef | null
+  classifierRoles: string[]
 }
 
 function log(...args: unknown[]) {
@@ -44,6 +45,7 @@ function parseRouting(text: string): Routing {
     agentRoles: {},
     candidates: {},
     classifier: null,
+    classifierRoles: [],
   }
   const lines = text.split("\n")
   let section = ""
@@ -91,6 +93,8 @@ function parseRouting(text: string): Routing {
     if (section === "classifier") {
       const m = line.match(/^\s+model:\s*\{\s*provider:\s*([^,]+),\s*model:\s*([^}]+)\}/)
       if (m) out.classifier = { providerID: m[1].trim(), id: m[2].trim() }
+      const roles = line.match(/^\s+roles_requiring_classifier:\s*\[([^\]]*)\]/)
+      if (roles) out.classifierRoles = roles[1].split(",").map((x: string) => x.trim()).filter(Boolean)
       continue
     }
   }
@@ -126,10 +130,9 @@ function poolEnabled(): (provider: string, model: string) => boolean {
   const providers: any = d?.providers ?? {}
   return (provider: string, model: string) => {
     const p = providers?.[provider]
-    if (!p?.enabled) return false
+    if (p?.enabled !== true) return false  // D2: провайдер должен быть включён
     const m = p.models?.[model]
-    if (m && m.enabled === false) return false
-    return true
+    return m?.enabled === true             // D2: неизвестная модель = выключена
   }
 }
 
@@ -170,15 +173,23 @@ export default Plugin.define({
   id: "rotator-router",
   async setup(ctx: any) {
     // mtime-кэш таблиц: перечитываем не чаще, чем меняются файлы
-    let cacheTs = 0
+    const mtimes = () => {
+      const out: number[] = []
+      for (const name of ["routing.yaml", "pool.json", "admission.json"]) {
+        try { out.push(statSync(join(ROUTING_DIR, name)).mtimeMs) }
+        catch { out.push(-1) }
+      }
+      return out.join(",")
+    }
+    let cacheSig = ""
     let routing = loadRouting()
     let admitted = admission()
     let enabled = poolEnabled()
     const refresh = () => {
       try {
-        const stat = statSync(join(ROUTING_DIR, "routing.yaml"))
-        if (stat.mtimeMs !== cacheTs) {
-          cacheTs = stat.mtimeMs
+        const sig = mtimes()
+        if (sig !== cacheSig) {  // D1: любой из трёх файлов, не только routing.yaml
+          cacheSig = sig
           routing = loadRouting()
           admitted = admission()
           enabled = poolEnabled()
@@ -229,7 +240,18 @@ export default Plugin.define({
         const sessionID = String(ev.sessionID ?? "")
         if (!sessionID) return
         const role = await sessionRole(sessionID)
-        const cls = (await classify(String(ev.prompt?.text ?? ""))) ?? role
+        let fromProvider: string | null = null
+        let fromModel: string | null = null
+        try {
+          const st0 = await ctx.session.get({ sessionID })
+          fromProvider = st0?.model?.providerID ?? null
+          fromModel = st0?.model?.id ?? null
+        } catch {}
+        const mayClassify = routing.classifierRoles.includes(role)
+        // D3: verify/review и прочие вне списка — всегда класс роли (Р-109)
+        const cls = mayClassify
+          ? ((await classify(String(ev.prompt?.text ?? ""))) ?? role)
+          : role
         const list = pickCandidates(routing, cls, admitted, enabled)
         const pick = list[0]
         if (!pick) return // нет кандидатов — пины остаются
@@ -240,8 +262,9 @@ export default Plugin.define({
         })
         journal({
           ts: Math.floor(Date.now() / 1000), session_id: sessionID,
-          agent: role, class: cls, role, from_provider: null, from_model: null,
-          to_provider: pick.provider, to_model: pick.model, reason: "prompt-class",
+          agent: role, class: cls, role, from_provider: fromProvider,
+          from_model: fromModel, to_provider: pick.provider,
+          to_model: pick.model, reason: "prompt-class",
         })
       } catch (e) {
         log("prompt hook: деградация", String(e))
@@ -262,6 +285,8 @@ export default Plugin.define({
         )
         if (cheap && cheap.model !== model.id) {
           ev.model = { providerID, id: cheap.model }
+          // D5: проба факта — видно в логе сервера, что мутация применилась
+          log("model.resolve kind=", ev.kind, "→", providerID, cheap.model)
         }
       } catch (e) {
         log("model.resolve: деградация", String(e))
