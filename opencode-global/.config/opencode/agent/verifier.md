@@ -72,12 +72,12 @@ If FAIL: numbered list of minimal fixes for the build agent.
 
 ## Temporary direct pin (Р-Д-052, 30.11)
 
-Reason: `newapi/free-code` is barred as a verifier (two output fabrications).
+Reason: the former gateway alias is barred as a verifier (two output fabrications, Р-Д-047/048).
 The verifier runs on the direct pin `nvidia/poolside/laguna-xs-2.1`, bypassing
-the gateway, until `newapi/free-code` is fixed.
+the gateway alias, until it is fixed.
 
 Mandatory rule: every path/line/diff named in the verdict is checked on disk;
 unverified is not considered proven.
 
-Return condition: after `newapi/free-code` is fixed — return to
-`model: newapi/free-code`.
+Return condition: after the gateway alias is fixed — return to that
+gateway-alias model.
