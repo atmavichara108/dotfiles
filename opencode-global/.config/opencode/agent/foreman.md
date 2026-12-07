@@ -3,7 +3,7 @@ description: Единственный primary продуктового Цеха 
 mode: primary
 source: control
 # schema-version: 1
-model: newapi/free-code
+model: amd-radeon/DeepSeek-V4-Flash
 temperature: 0.2
 steps: 40
 permission:
