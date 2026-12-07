@@ -1,7 +1,7 @@
 ---
 description: "UI/UX-Dev — субагент Отдела «Приложений» Apps-dev: UI/UX-решения и консультации для Ship/КРУК, окна Mail Hub и Global Inbox, тайлы, референс pip-boy v8-BIS «Командный центр». Границы: Служитель Обсидиан — только обсидиан/плагины; владение Ship — Apps-dev; приёмка у владельца."
 mode: subagent
-model: newapi/free-general
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.2
 steps: 60
 permission:

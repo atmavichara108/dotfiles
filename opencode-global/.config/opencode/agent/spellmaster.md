@@ -1,7 +1,7 @@
 ---
 description: "Spellmaster — голова кафедры заклинаний при УАСе: производство укреплённых скиллов (SKILL.md + плагины, гейты, верификаторы, хуки); не публикует на рынке без линии Бизнес-школы"
 mode: primary
-model: newapi/free-general
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.2
 steps: 60
 permission:
