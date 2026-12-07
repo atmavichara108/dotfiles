@@ -310,22 +310,30 @@ def _send_lock_path():
     return os.path.join(os.path.dirname(SEND_COUNTER_PATH), "send.lock")
 
 
-def _read_send_counter_file():
+def _send_counter_path(prof):
+    """Счётчик отправок — ПО ПРОФИЛЮ (ЦУ 07.12): раньше нецелевые линии
+    писали в общий hr-файл, и любая отправка съедала «hr-квоту»."""
+    return os.path.join(_expand(prof["state_dir"]), "send-counter.json")
+
+
+def _read_send_counter_file(path=None):
     """Прочитать счётчик отправок. OSError и битый JSON пробрасываются."""
-    with open(SEND_COUNTER_PATH, encoding="utf-8") as f:
+    with open(path or SEND_COUNTER_PATH, encoding="utf-8") as f:
         data = json.load(f)
     return data if isinstance(data, dict) else {}
 
 
-def _write_send_counter_file(data):
+def _write_send_counter_file(data, path=None):
     """Записать счётчик атомарно (tmp + os.replace, 0600). OSError пробрасывается."""
     _ensure_hr_state_dir()
-    tmp_path = SEND_COUNTER_PATH + ".tmp"
+    target = path or SEND_COUNTER_PATH
+    os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+    tmp_path = target + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp_path, SEND_COUNTER_PATH)
+    os.replace(tmp_path, target)
     try:
-        os.chmod(SEND_COUNTER_PATH, 0o600)
+        os.chmod(target, 0o600)
     except OSError:
         pass
 
@@ -830,7 +838,7 @@ class Broker:
                                              reply_to=anchor,
                                              parse_mode=None,
                                              formatting_entities=objs)
-        self._inc_send_counter()  # считаем только успешные отправки
+        self._inc_send_counter(prof)  # считаем только успешные отправки
         _sent_log(prof, topic, "send", "ok", getattr(sent, "id", None),
                   "accepted")
         return {"ok": True, "id": sent.id,
@@ -901,7 +909,7 @@ class Broker:
         name = os.path.basename(real)
         size = st.st_size
         sent = await self.client.send_file(ent, path, caption=caption)
-        self._inc_send_counter()  # считаем только успешные отправки
+        self._inc_send_counter(prof)  # считаем только успешные отправки
         _sent_log(prof, topic, "send_file", "ok", getattr(sent, "id", None),
                   "accepted")
         return {"ok": True, "id": getattr(sent, "id", None),
@@ -1025,16 +1033,19 @@ class Broker:
     def _today_utc(self):
         return time.strftime("%Y-%m-%d", time.gmtime())
 
-    def _inc_send_counter(self):
-        """Увеличить счётчик отправок — только после успешной отправки.
-
-        Не-целевые профили: счётчик вспомогательный, ошибки учёта глотаются.
-        """
+    def _inc_send_counter(self, prof):
+        """Увеличить счётчик отправок ПРОФИЛЯ — только после успешной
+        отправки. Нецелевые линии пишут в свой файл (ЦУ 07.12); ошибки
+        учёта глотаются."""
         try:
-            data = _read_send_counter_file()
+            path = _send_counter_path(prof)
+            try:
+                data = _read_send_counter_file(path)
+            except FileNotFoundError:
+                data = {}
             today = self._today_utc()
             data[today] = int(data.get(today, 0)) + 1
-            _write_send_counter_file(data)
+            _write_send_counter_file(data, path)
         except Exception:  # noqa: BLE001 — счётчик вспомогательный
             pass
 
