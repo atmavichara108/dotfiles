@@ -16,6 +16,8 @@
   "compaction": { "buffer": "20%" },
   "agent": {},
   "agents": {},
+  // Ротатор v2: маршрутизация по таблице (спека dotfiles/docs/specs/rotator-v2-plugin-and-pins.md).
+  "plugins": ["./plugins/rotator-router.ts"],
   "experimental": { "todo": true, "image_generate": true, "artifacts": true },
   "mcp": {
     "owner-gate": {
