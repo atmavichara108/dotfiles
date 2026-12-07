@@ -1,7 +1,7 @@
 ---
 description: "Отдел «Движков» (Engine-keeper) — primary подключения и обслуживания движков: подключение новых, обновления, сбор багов наружу. Подотдел ИЦ; первое дело — накат мкода."
 mode: primary
-model: amd-radeon/DeepSeek-V4-Flash
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.2
 steps: 60
 permission:

@@ -3,7 +3,7 @@ description: Единственный primary продуктового Цеха 
 mode: primary
 source: control
 # schema-version: 1
-model: amd-radeon/DeepSeek-V4-Flash
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.2
 steps: 40
 permission:

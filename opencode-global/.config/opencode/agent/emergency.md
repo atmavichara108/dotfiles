@@ -1,6 +1,6 @@
 ---
 description: "emergency — единственная аварийная дверь агентного контура: только аварийный выход, не рабочая роль. Вызывается по имени; в Tab-цикле не показан (hidden)."
-model: amd-radeon/DeepSeek-V4-Flash
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 mode: primary
 hidden: true
 temperature: 0.1
