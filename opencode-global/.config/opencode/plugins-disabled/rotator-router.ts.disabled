@@ -11,7 +11,7 @@
 // чтения/разбора → деградация: агент остаётся на своём пине, пользователь не
 // видит ошибок (одна строка в console.error/журнал).
 import { Plugin } from "@opencode/plugin"
-import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs"
+import { appendFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 const VAULT = process.env.ROTATOR_VAULT ?? `${process.env.HOME}/Projects/OpenCode-Vault`
@@ -19,6 +19,10 @@ const ROUTING_DIR = join(VAULT, "control-plane", "routing")
 const JOURNAL = join(VAULT, "control-plane", "telemetry", "switch-journal.jsonl")
 const CLASSIFIER_TIMEOUT_MS = 8000
 const DEGRADE_TTL_MS = 5 * 60 * 1000
+// Персист sticky/failover (ЦУ: не переживает рестарт без файла). Единственный
+// писатель — плагин; файл битый/нет — деградация к выбору по таблице.
+const STATE_FILE = join(VAULT, "control-plane", "telemetry", "rotator-state.json")
+const STATE_KEEP = 200
 
 type ModelRef = { providerID: string, id: string }
 type Candidate = { provider: string, model: string, priority: number }
@@ -165,6 +169,33 @@ function journal(row: Record<string, unknown>) {
   }
 }
 
+type SessState = { role: string, index: number, ts?: number }
+
+function loadState(): Map<string, SessState> {
+  const out = new Map<string, SessState>()
+  try {
+    const d = JSON.parse(readFileSync(STATE_FILE, "utf-8"))
+    for (const [sid, raw] of Object.entries(d ?? {})) {
+      const v = asRecord(raw)
+      if (typeof v.role === "string" && typeof v.index === "number") {
+        out.set(sid, { role: v.role, index: v.index, ts: Number(v.ts ?? 0) })
+      }
+    }
+  } catch { /* нет/битый — начинаем с пустого: выбор по таблице */ }
+  return out
+}
+
+function saveState(st: Map<string, SessState>) {
+  try {
+    const entries = [...st.entries()].sort((a, b) => (b[1].ts ?? 0) - (a[1].ts ?? 0)).slice(0, STATE_KEEP)
+    const obj: Record<string, SessState> = {}
+    for (const [sid, v] of entries) obj[sid] = v
+    const tmp = STATE_FILE + ".tmp"
+    writeFileSync(tmp, JSON.stringify(obj))
+    renameSync(tmp, STATE_FILE)
+  } catch (e) { log("state persist: деградация", String(e)) }
+}
+
 function asRecord(v: unknown): Record<string, any> {
   return (v && typeof v === "object") ? v as Record<string, any> : {}
 }
@@ -198,8 +229,13 @@ export default Plugin.define({
     }
     refresh()
 
-    // sessionID → { role, index } для sticky/failover
-    const sessionState = new Map<string, { role: string, index: number }>()
+    // sessionID → { role, index } для sticky/failover; персист в STATE_FILE
+    const sessionState = loadState()
+    const persist = () => {
+      const now = Math.floor(Date.now() / 1000)
+      for (const v of sessionState.values()) v.ts = now
+      saveState(sessionState)
+    }
 
     const sessionRole = async (sessionID: string): Promise<string> => {
       try {
@@ -256,6 +292,7 @@ export default Plugin.define({
         const pick = list[0]
         if (!pick) return // нет кандидатов — пины остаются
         sessionState.set(sessionID, { role: cls, index: 0 })
+        persist()
         await ctx.session.switchModel({
           sessionID,
           model: { providerID: pick.provider, id: pick.model },
@@ -305,6 +342,7 @@ export default Plugin.define({
         if (next) {
           st.index += 1
           sessionState.set(sessionID, st)
+          persist()
           await ctx.session.switchModel({
             sessionID,
             model: { providerID: next.provider, id: next.model },
