@@ -1,7 +1,7 @@
 ---
 description: Meta-infra editor. Правит агентную инфраструктуру OpenCode из любого проекта. НЕ трогает код приложений.
 mode: subagent
-model: newapi/free-general
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.1
 steps: 40
 permission:

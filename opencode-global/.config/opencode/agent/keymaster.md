@@ -1,7 +1,7 @@
 ---
 description: "Ротатор моделей (Keymaster) — primary линии Ротатора (спец-отдел УАС): пробы провайдеров, ротация и failover, квоты, две шкалы телеметрии (probe + incidents). Здоровье моделей контура."
 mode: primary
-model: newapi/free-general
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.1
 steps: 50
 permission:
