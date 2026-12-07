@@ -3,7 +3,7 @@ description: "SerO Служитель Обсидиан — primary-агент э
 mode: primary
 temperature: 0.2
 steps: 120
-model: newapi/free-general
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 permission:
   doom_loop: ask
   external_directory:

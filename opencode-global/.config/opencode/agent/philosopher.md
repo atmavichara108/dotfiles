@@ -1,7 +1,7 @@
 ---
 description: "Храм Практической Философии (Philosopher) — primary ведомства философских концептов: метод ХПФ (ядро→аллегория→эмпирика→аналогии→практика→манифестная связь), tension-discipline, карточки доктрины через lead."
 mode: primary
-model: newapi/free-general
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.3
 steps: 60
 permission:

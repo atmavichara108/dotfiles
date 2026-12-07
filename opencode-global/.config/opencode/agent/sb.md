@@ -1,7 +1,7 @@
 ---
 description: "Служба Безопасности (SB) — primary ведомства безопасности Корабля: контур защиты (доступы, секреты, экспозиция, инциденты утечек), read-first аудит и гейты, спеку ведёт по Р-046."
 mode: primary
-model: newapi/free-general
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.1
 steps: 60
 permission:

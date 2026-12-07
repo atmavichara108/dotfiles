@@ -1,7 +1,7 @@
 ---
 description: "ЦСПиМ (SCRUM-master) — primary Центра стратегического планирования и менеджмента: владелец planning-слоя (роадмапы/таски/квесты/инбоксы), канва экосистемы, Scrum/Kanban/гибкие/Lean/Кайдзен как операционное ядро."
 mode: primary
-model: newapi/free-general
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.2
 steps: 60
 permission:

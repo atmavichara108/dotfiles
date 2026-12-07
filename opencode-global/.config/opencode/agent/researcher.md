@@ -1,7 +1,7 @@
 ---
 description: "read-research: исследование repo/system artifacts по sourced evidence, строго read-only"
 mode: subagent
-model: newapi/free-general
+model: nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
 temperature: 0.1
 steps: 30
 permission:
