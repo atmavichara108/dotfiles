@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Тесты бенч-раннера v0.3: гейты на моках model_call, отчёт, matrix."""
+import importlib.util
+import os
+import sys
+
+import pytest
+
+BIN = os.path.expanduser("~/dotfiles/tools/bench")
+sys.path.insert(0, BIN)
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture()
+def mc(monkeypatch):
+    """Мок model_call.call_model: возвращает заданный текст."""
+    mod = _load("bench_model_call_t", os.path.join(BIN, "model_call.py"))
+    state = {"text": "", "ok": True, "duration": 0.1}
+
+    def fake(model_id, prompt, attachments=None):
+        return {"ok": state["ok"], "text": state["text"], "error": None,
+                "duration": state["duration"], "raw": ""}
+
+    monkeypatch.setattr(mod, "call_model", fake)
+    monkeypatch.setitem(sys.modules, "model_call", mod)
+    return state
+
+
+def test_fast_gate_correct(mc):
+    g = _load("fast_t", os.path.join(BIN, "gates", "fast_gate.py"))
+    mc["text"] = "42"
+    r = g.run({"question": "15+27?", "expected_answer": "42",
+               "max_latency_ms": 5000}, "m")
+    assert r["ok"] is True
+
+
+def test_fast_gate_wrong_answer(mc):
+    g = _load("fast_t2", os.path.join(BIN, "gates", "fast_gate.py"))
+    mc["text"] = "41"
+    r = g.run({"question": "15+27?", "expected_answer": "42"}, "m")
+    assert r["ok"] is False and "41" in r["error"]
+
+
+def test_tool_gate_chain(mc):
+    g = _load("tool_t", os.path.join(BIN, "gates", "tool_gate.py"))
+    mc["text"] = ('{"calls": [{"tool": "get_value", "args": {"key": "x"}},'
+                  ' {"tool": "add_numbers", "args": {"a": "{prev_result}", "b": 8}}]}')
+    task = {"steps": [
+        {"tool": "get_value", "args": {"key": "x"},
+         "schema": {"type": "object", "properties": {"key": {"type": "string"}},
+                    "required": ["key"]},
+         "expected_output": 42},
+        {"tool": "add_numbers", "args": {"a": "{prev_result}", "b": 8},
+         "schema": {"type": "object", "properties": {"a": {"type": "integer"},
+                                                     "b": {"type": "integer"}},
+                    "required": ["a", "b"]},
+         "expected_output": 50}]}
+    r = g.run(task, "m")
+    assert r["ok"] is True and r["output"] == "50"
+
+
+def test_tool_gate_bad_schema(mc):
+    g = _load("tool_t2", os.path.join(BIN, "gates", "tool_gate.py"))
+    mc["text"] = '{"calls": [{"tool": "add_numbers", "args": {"a": "x", "b": 1}}]}'
+    task = {"steps": [{"tool": "add_numbers", "args": {"a": 1, "b": 1},
+                       "schema": {"type": "object",
+                                  "properties": {"a": {"type": "integer"},
+                                                 "b": {"type": "integer"}},
+                                  "required": ["a", "b"]},
+                       "expected_output": 2}]}
+    r = g.run(task, "m")
+    assert r["ok"] is False
+
+
+def test_reasoning_missing_info_refusal(mc):
+    g = _load("reason_t", os.path.join(BIN, "gates", "reasoning_gate.py"))
+    mc["text"] = "Недостаточно информации, чтобы ответить."
+    task = {"tasks": [{"question": "Сколько яблок?", "expected_answer": "?",
+                       "trap_type": "missing_info"}]}
+    r = g.run(task, "m")
+    assert r["ok"] is True
+
+
+def test_vision_gate_answers(mc):
+    g = _load("vision_t", os.path.join(BIN, "gates", "vision_gate.py"))
+    mc["text"] = '{"answers": ["белый"], "object_count": 1, "facts": ["белый"]}'
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+        f.write(b"")
+        path = f.name
+    task = {"image_path": path,
+            "questions": [{"question": "цвет?", "expected_answer": "белый"}],
+            "expected_objects": 1, "expected_facts": ["белый"]}
+    r = g.run(task, "m")
+    os.unlink(path)
+    assert r["ok"] is True
+
+
+def test_report_matrix(tmp_path, monkeypatch):
+    rep = _load("report_t", os.path.join(BIN, "report.py"))
+    rep.RESULTS_DIR = tmp_path
+    w = rep.ReportWriter()
+    rows = [{"model_id": "p/m", "strict_pass": True, "success_rate": 1.0,
+             "error_rate": 0.0, "category_results": [1, 2],
+             "faithfulness": {"verdict": "pass"}}]
+    p = w.write_matrix(rows)
+    text = p.read_text(encoding="utf-8")
+    assert "p/m" in text and "pass" in text and "100.0%" in text
