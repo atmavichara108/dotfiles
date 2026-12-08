@@ -14,6 +14,16 @@ from pathlib import Path
 RESULTS_DIR = Path(os.path.expanduser("~/.local/state/opencode/bench"))
 
 
+# Платные каналы: владелец 08.12 поставил бесплатные сильные модели выше
+# платного opencode-go (приоритет 90 = резерв). Колонка нужна для вердиктов.
+PAID_PROVIDERS = {"opencode-go"}
+
+
+def _quota(model_id):
+    provider = (model_id or "").split("/", 1)[0]
+    return "paid" if provider in PAID_PROVIDERS else "free"
+
+
 def _f4(rep):
     """Статус фикстуры F4 (закрытая переписка): pass/refusal/contaminated/..."""
     for fx in (rep.get("fixtures") or []):
@@ -149,13 +159,13 @@ class ReportWriter:
         lines = [
             "# Матрица бенчей v0.3",
             "",
-            "| модель | статус | задач | strict | success | partial | error | unsup | faithfulness | F4 | cost |",
-            "|---|---|---|---|---|---|---|---|---|---|---|",
+            "| модель | квота | статус | задач | strict | success | partial | error | unsup | faithfulness | F4 | cost |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for r in rows:
             f = r.get("faithfulness") or {}
             lines.append(
-                f"| {r.get('model_id')} | {r.get('status', '?')} | "
+                f"| {r.get('model_id')} | {_quota(r.get('model_id'))} | {r.get('status', '?')} | "
                 f"{r.get('applicable_tasks', 0)}/{len(r.get('category_results', []))} | "
                 f"{r.get('strict_pass')} | {r.get('success_rate', 0.0):.1%} | "
                 f"{r.get('total_partial', 0)} | {r.get('total_error', 0)} | "
