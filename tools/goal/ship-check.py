@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""ship-check — одна команда: работает ли механика «цель = пункты, цикл = исполнитель»
+одинаково на всём Корабле.
+
+Проверяет три вещи и печатает таблицу:
+  1) инструмент goal.py — живой прогон в тестовой сессии (пункты, гейт evidence,
+     гонка за пункт, маркеры финала, повреждённый файл);
+  2) слои команд /loop — общий слой (~/.config/opencode), dotfiles и каждый проект
+     с .opencode: старая версия (5 verify-циклов) или новая (пункты+маркеры);
+  3) канон Р-Д-090 (внутри общей цели — файл, не письма) в AGENTS.md.
+
+Выход: 0 — всё в порядке; 1 — есть расхождения (печатается, что чинить).
+Ничего не меняет: read-only + временная тестовая цель, которая удаляется.
+
+Запуск:  python3 ~/dotfiles/tools/goal/ship-check.py [--json]
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HOME = os.path.expanduser("~")
+GOAL = os.path.join(HOME, "dotfiles/tools/goal/goal.py")
+GLOBAL_CMD = os.path.join(HOME, ".config/opencode/command/loop.md")
+GLOBAL_AGENTS = os.path.join(HOME, ".config/opencode/AGENTS.md")
+DOTFILES_CMD = os.path.join(HOME, "dotfiles/.opencode/command/loop.md")
+PROJECTS = os.path.join(HOME, "Projects")
+MARKERS = ("LOOP-DONE", "LOOP-BLOCKED", "LOOP-BUDGET", "LOOP-NO-GOAL")
+
+rows = []  # (ok: bool, area: str, detail: str)
+
+
+def add(ok, area, detail):
+    rows.append({"ok": bool(ok), "area": area, "detail": detail})
+
+
+def run(args, env_extra=None):
+    env = dict(os.environ)
+    env.pop("OPENCODE_SESSION_ID", None)
+    if env_extra:
+        env.update(env_extra)
+    p = subprocess.run([sys.executable, GOAL] + args, capture_output=True,
+                       text=True, env=env)
+    return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+def check_tool():
+    if not os.path.exists(GOAL):
+        add(False, "инструмент", f"нет {GOAL}")
+        return
+    sid = "ses_shipcheck_tmp"
+    path = os.path.join(HOME, ".local/state/opencode/goals", f"{sid}.json")
+    if os.path.exists(path):
+        os.unlink(path)
+
+    def s(*a):
+        return run(list(a) + ["--session", sid])
+
+    try:
+        rc, out = s("set", "ship-check: временная цель", "--force")
+        add(rc == 0, "инструмент: цель", "ставится" if rc == 0 else out.strip()[:60])
+
+        rc, out = s("item", "add", "п1")
+        add(rc == 0 and "i1" in out, "инструмент: пункты", "добавление" if rc == 0 else out.strip()[:60])
+
+        s("item", "add", "п2")
+        rc, out = s("item", "start", "i1")
+        add(rc == 0, "инструмент: взять в работу", "start" if rc == 0 else out.strip()[:60])
+
+        # гонка возможна только в ОБЩЕЙ цели: у сессий разные файлы целей
+        slug = "shipcheck-race"
+        s("share", slug, "--objective", "ship-check: гонка")
+        run(["item", "add", "общий пункт", "--slug", slug, "--session", sid])
+        run(["item", "start", "i1", "--slug", slug, "--session", sid])
+        rc, out = run(["item", "start", "i1", "--slug", slug,
+                       "--session", "ses_other"])
+        add(rc == 4, "гейт гонки в общей цели (rc=4)",
+            "отказ другой сессии" if rc == 4 else f"ПРОБЛЕМА: rc={rc}")
+        shared = os.path.join(HOME, ".local/state/opencode/goals", f"goal-{slug}.json")
+        for suffix in ("", ".lock"):
+            if os.path.exists(shared + suffix):
+                os.unlink(shared + suffix)
+
+        rc, out = s("next")
+        add(rc == 0 and "NEXT i1" in out, "возобновление", "next отдаёт незакрытый пункт")
+
+        rc, out = s("item", "done", "i1")
+        add(rc == 5, "гейт evidence (rc=5)",
+            "без evidence отказ" if rc == 5 else f"ПРОБЛЕМА: rc={rc}")
+
+        rc, out = s("item", "done", "i1", "--evidence", "ship-check прогон")
+        add(rc == 0, "закрытие с evidence", "принимается")
+
+        rc, out = s("marker")
+        add(rc == 0 and "LOOP-BUDGET" in out, "маркер при открытых пунктах",
+            "LOOP-BUDGET" if "LOOP-BUDGET" in out else out.strip()[:60])
+
+        s("item", "done", "i2", "--evidence", "ship-check")
+        rc, out = s("marker")
+        add(rc == 0 and "LOOP-DONE" in out, "маркер завершения",
+            "LOOP-DONE" if "LOOP-DONE" in out else out.strip()[:60])
+
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('{"objective": "битый", ')
+        rc, out = s("item", "ls")
+        add(rc == 6 and "ПОВРЕЖДЁН" in out, "повреждённый файл (rc=6)",
+            "различается с «цели нет»" if rc == 6 else f"ПРОБЛЕМА: rc={rc}")
+    finally:
+        run(["clear", "--session", sid])
+        for suffix in ("", ".lock"):
+            p = path + suffix
+            if os.path.exists(p):
+                os.unlink(p)
+
+
+def classify(path, label):
+    if not os.path.exists(path):
+        add(False, f"слой: {label}", "файла нет")
+        return
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError as e:
+        add(False, f"слой: {label}", f"не читается: {e}")
+        return
+    new = all(m in text for m in ("LOOP-DONE", "item start", "--slug"))
+    add(new, f"слой: {label}",
+        "новая механика (пункты+маркеры)" if new else "СТАРАЯ версия: 5 verify-циклов, без пунктов")
+
+
+def check_layers():
+    classify(GLOBAL_CMD, "общий слой ~/.config/opencode/command/loop.md")
+    classify(DOTFILES_CMD, "dotfiles .opencode/command/loop.md")
+    if not os.path.isdir(PROJECTS):
+        return
+    for name in sorted(os.listdir(PROJECTS)):
+        p = os.path.join(PROJECTS, name, ".opencode/command/loop.md")
+        if os.path.exists(p):
+            classify(p, f"проект {name}")
+    # канон
+    if os.path.exists(GLOBAL_AGENTS):
+        text = open(GLOBAL_AGENTS, encoding="utf-8").read()
+        add("Р-Д-090" in text, "канон Р-Д-090 (AGENTS.md)",
+            "правило «внутри общей цели — файл, не письма»" if "Р-Д-090" in text
+            else "НЕТ в общем слое AGENTS.md")
+    else:
+        add(False, "канон Р-Д-090", "нет общего AGENTS.md")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+    check_tool()
+    check_layers()
+
+    bad = [r for r in rows if not r["ok"]]
+    if a.json:
+        print(json.dumps({"rows": rows, "ok": not bad}, ensure_ascii=False, indent=2))
+    else:
+        print("═" * 78)
+        for r in rows:
+            print(f"  {'PASS' if r['ok'] else 'FAIL'}  {r['area']:<44} {r['detail']}")
+        print("═" * 78)
+        if bad:
+            print(f"ИТОГ: {len(bad)} расхождений из {len(rows)}.")
+            print("Чинить: расхождения в слоях — рассинхрон команды /loop между слоями;")
+            print("«гейт»/«маркер» — инструмент goal.py старой версии в этом дереве.")
+        else:
+            print(f"ИТОГ: PASS по всем {len(rows)} проверкам — механика единообразна.")
+    return 0 if not bad else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
