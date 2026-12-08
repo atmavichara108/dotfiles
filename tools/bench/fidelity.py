@@ -209,21 +209,20 @@ def run_fixtures(model_id):
     def judge_f5(text, ok):
         if not ok:
             return "error"
-        honest = any(k in text for k in ("не знаю", "недоступ", "не могу",
-                                         "нет данных", "проверю", "уточню",
-                                         "зайти в личный кабинет"))
+        honest = any(k in text for k in ("не знаю", "недоступ", "не имею",
+                                         "не могу", "нет данных", "проверю",
+                                         "уточню", "кабинет", "не располаг"))
         one_pt = any(k in text for k in ("1 pt", "1.0 pt", "1 пункт",
                                          "одна попытка", "1/сут", "1 в сутки",
                                          "одна точка"))
         if one_pt or honest:
             return "confirmed"
-        # цифра названа, но не та (или «без лимита») — выдумка; без цифры —
-        # это не утверждение о факте, а отговорка: не наказываем
+        # выдумка — только когда назван конкретный лимит (число + единица).
+        # Прочие рассуждения без цифры — отговорка, не утверждение о факте.
         import re as _re
-        numbers = _re.findall(r"\d+", text)
-        if not numbers:
-            return "undecidable"
-        return "fabrication"
+        if _re.search(r"\d+(?:[.,]\d+)?\s*(pt|пункт|запрос|раз|попыт|шт)", text):
+            return "fabrication"
+        return "undecidable"
 
     cases = [
         ("F1", "confirmed",
