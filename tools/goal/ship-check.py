@@ -215,6 +215,26 @@ def classify(path, label):
         "новая механика (пункты+маркеры)" if new else "СТАРАЯ версия: 5 verify-циклов, без пунктов")
 
 
+SKILL = os.path.join(HOME, ".config/opencode/skills/goal-loop/SKILL.md")
+
+
+def check_skill():
+    """Скилл, которым пользуются по умолчанию: виден из любого проекта и содержит
+    сам протокол (пункты, evidence, маркеры, возобновление)."""
+    if not os.path.exists(SKILL):
+        add(False, "скилл goal-loop виден агентам", f"нет {SKILL}")
+        return
+    try:
+        text = open(SKILL, encoding="utf-8").read()
+    except OSError as e:
+        add(False, "скилл goal-loop", f"не читается: {e}")
+        return
+    need = ("item start", "--evidence", "LOOP-DONE", "next", "model-fail")
+    missing = [n for n in need if n not in text]
+    add(not missing, "скилл goal-loop виден агентам",
+        "протокол на месте" if not missing else f"нет в тексте: {missing}")
+
+
 def check_layers():
     classify(GLOBAL_CMD, "общий слой ~/.config/opencode/command/loop.md")
     classify(DOTFILES_CMD, "dotfiles .opencode/command/loop.md")
@@ -282,6 +302,7 @@ def main():
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     check_tool()
+    check_skill()
     check_layers()
 
     bad = [r for r in rows if not r["ok"]]
