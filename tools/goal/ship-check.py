@@ -103,6 +103,39 @@ def check_tool():
         add(rc == 0 and "LOOP-DONE" in out, "маркер завершения",
             "LOOP-DONE" if "LOOP-DONE" in out else out.strip()[:60])
 
+        # неудачный переход — не успех (дефект приёмки 08.12)
+        rc, out = s("item", "start", "i99")
+        add(rc == 7, "неудачный переход (rc=7)",
+            "отказ, не успех" if rc == 7 else f"ПРОБЛЕМА: rc={rc}")
+
+        # show без своей цели видит общие (дефект приёмки 08.12)
+        run(["share", "shipcheck-vis", "--objective", "ship-check: видимость",
+             "--session", sid])
+        rc, out = run(["show", "--session", "ses_shipcheck_none"])
+        add(rc == 0 and "shipcheck-vis" in out, "show видит общую цель",
+            "перечисляет общие" if "shipcheck-vis" in out else "ПРОБЛЕМА: общей не видно")
+        for suffix in ("", ".lock"):
+            p2 = os.path.join(HOME, ".local/state/opencode/goals",
+                              "goal-shipcheck-vis.json" + suffix)
+            if os.path.exists(p2):
+                os.unlink(p2)
+
+        # уборка tmp не трогает чужие файлы (дефект приёмки 08.12)
+        gdir = os.path.join(HOME, ".local/state/opencode/goals")
+        foreign = os.path.join(gdir, ".shipcheck-foreign.tmp")
+        own = os.path.join(gdir, ".shipcheck-own.json.99999.tmp")
+        import time as _t
+        for fp in (foreign, own):
+            open(fp, "w").write("x")
+            old_t = _t.time() - 600
+            os.utime(fp, (old_t, old_t))
+        s("item", "add", "проверка уборки")
+        add(os.path.exists(foreign) and not os.path.exists(own),
+            "уборка tmp только своих",
+            "чужой .tmp цел" if os.path.exists(foreign) else "ПРОБЛЕМА: чужой .tmp удалён")
+        if os.path.exists(foreign):
+            os.unlink(foreign)
+
         with open(path, "w", encoding="utf-8") as f:
             f.write('{"objective": "битый", ')
         rc, out = s("item", "ls")

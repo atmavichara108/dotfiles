@@ -52,13 +52,23 @@ def _atomic_write(path, data):
                 pass
 
 
+_OWN_TMP_RE = __import__("re").compile(r"^\..+\.json\.\d+\.tmp$")
+
+
+def _is_own_tmp(name):
+    """Свой временный файл: .<цель>.json.<pid>.tmp. Чужие *.tmp не трогаем —
+    в каталоге целей могут лежать файлы других инструментов (дефект ЦУ 08.12)."""
+    return bool(_OWN_TMP_RE.match(name))
+
+
 def _sweep_tmp(d, age_s=60):
     """Остатки временных файлов после жёсткого обрыва (SIGKILL): убираем только
     свои по формату и старше age_s — живую запись не трогаем."""
     try:
         now = time.time()
         for name in os.listdir(d):
-            if name.startswith(".") and name.endswith(".tmp"):
+            if (name.startswith(".") and name.endswith(".tmp")
+                    and _is_own_tmp(name)):
                 fp = os.path.join(d, name)
                 try:
                     if now - os.path.getmtime(fp) > age_s:
@@ -367,7 +377,9 @@ def _mutate(a, fn):
             sys.exit(3)
         rc = fn(g)
         if rc is False:
-            return False
+            # «нет пункта»/«уже закрыт» — это НЕ успех: цикл не должен крутиться
+            # вхолостую (дефект приёмки ЦУ 08.12).
+            sys.exit(7)
         _write_goal(a, g)
         if isinstance(rc, str) and rc:
             print(rc)
@@ -573,9 +585,39 @@ def cmd_set(a):
         print(f"Останов: {g['kill']}")
 
 
+def _shared_index():
+    """Общие цели на диске: (slug, objective, прогресс). Нужны, чтобы `show` без
+    своей цели не врал «цели нет», когда работа идёт в общей (дефект приёмки ЦУ)."""
+    out = []
+    try:
+        names = sorted(os.listdir(GOALS_DIR))
+    except OSError:
+        return out
+    for name in names:
+        if not (name.startswith("goal-") and name.endswith(".json")):
+            continue
+        slug = name[len("goal-"):-len(".json")]
+        g, err = _load_file(os.path.join(GOALS_DIR, name))
+        if err or not g:
+            out.append((slug, "ФАЙЛ ПОВРЕЖДЁН", ""))
+            continue
+        if g.get("status") in ("done", "dropped"):
+            continue
+        out.append((slug, str(g.get("objective", ""))[:60],
+                    _progress_line(_ensure_items(g)) if g.get("items") else "без пунктов"))
+    return out
+
+
 def cmd_show(a):
     g = _read_goal(a)
     if not g:
+        shared = [] if (getattr(a, "slug", "") or "") else _shared_index()
+        if shared:
+            print("Своей цели нет, но есть общие цели — работа идёт в них:")
+            for slug, obj, prog in shared:
+                print(f"  · {slug}: {obj}" + (f"  [{prog}]" if prog else ""))
+            print(f"  смотреть: goal.py show --slug <slug>  (пункты: item ls --slug <slug>)")
+            return
         print("Активной цели нет.")
         return
     print(f"Цель: {g['objective']}")
