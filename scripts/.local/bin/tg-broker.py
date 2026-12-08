@@ -685,9 +685,98 @@ class Broker:
             ent, filter=ChannelParticipantsAdmins())
         return {"ok": True, "users": [{"id": u.id} for u in users]}
 
-    async def topics(self, profile):
+    @staticmethod
+    def _is_address(target):
+        """Адрес чата (не топик): @username, t.me-ссылка, название, имя."""
+        if target is None:
+            return False
+        t = str(target).strip()
+        if t == "" or t == "chat" or t.lstrip("-").isdigit():
+            return False
+        return True
+
+    @staticmethod
+    def _marked_id(ent):
+        """Полный id чата: каналы/супергруппы — с префиксом -100 (как в диалогах)."""
+        try:
+            bare = int(getattr(ent, "id", 0))
+        except (TypeError, ValueError):
+            return 0
+        if getattr(ent, "broadcast", False) or getattr(ent, "megagroup", False):
+            return int(f"-100{bare}")
+        return bare
+
+    async def _dialog_ids(self):
+        ids = set()
+        async for d in self.client.iter_dialogs(limit=500):
+            try:
+                ids.add(abs(int(d.id)))
+            except (TypeError, ValueError):
+                continue
+        return ids
+
+    async def resolve(self, address):
+        """Адрес → {id, title, kind}. Неизвестный — ошибка, без подмены."""
+        from telethon.tl.functions.messages import CheckChatInviteRequest
+        raw = str(address).strip()
+        s = raw[1:] if raw.startswith("@") else raw
+        kind = "unknown"
+        if "t.me/" in s:
+            part = s.split("t.me/", 1)[1].strip("/")
+            if part.startswith("joinchat/"):
+                part = "+" + part[len("joinchat/"):]
+            if part.startswith("+"):
+                try:
+                    inv = await self.client(CheckChatInviteRequest(part[1:]))
+                except Exception as exc:  # noqa: BLE001
+                    raise ValueError(
+                        f"адрес {raw!r}: приглашение недействительно или истекло "
+                        f"({type(exc).__name__})")
+                ent = getattr(inv, "chat", None)
+                if ent is None:
+                    raise ValueError(
+                        f"адрес {raw!r}: приглашение не принято — сначала "
+                        "вступите в чат этим аккаунтом")
+                kind = "invite"
+            else:
+                ent = await self.client.get_entity(part)
+        elif s.startswith("tg://"):
+            ent = await self.client.get_entity(s.split("domain=", 1)[-1].split("&", 1)[0])
+        elif s.lstrip("-").isdigit():
+            ent = await self.client.get_entity(int(s))
+        else:
+            ent = await self.client.get_entity(s)
+
+        cid = self._marked_id(ent)
+        if not cid:
+            raise ValueError(f"адрес {raw!r}: не удалось получить id чата")
+        if abs(cid) not in await self._dialog_ids():
+            raise ValueError(
+                f"адрес {raw!r}: аккаунт не состоит в этом чате (нет в диалогах)")
+        return {"id": cid,
+                "title": getattr(ent, "title", None) or getattr(ent, "first_name", None),
+                "kind": kind, "username": getattr(ent, "username", None)}
+
+    async def dialogs(self, limit=200):
+        """Диалоги профиля: id + название + тип + форум?"""
+        out = []
+        async for d in self.client.iter_dialogs(limit=int(limit)):
+            ent = d.entity
+            out.append({"id": d.id, "title": d.name,
+                        "kind": type(ent).__name__ if ent is not None else "unknown",
+                        "username": getattr(ent, "username", None),
+                        "forum": bool(getattr(ent, "forum", False))})
+        return {"ok": True, "count": len(out), "dialogs": out}
+
+    async def topics(self, profile, target=None):
         from telethon.tl.functions.messages import GetForumTopicsRequest
-        ent = self._entity(profile)
+        if target not in (None, "", "chat"):
+            if not self._is_address(target) and not str(target).lstrip("-").isdigit():
+                raise ValueError(f"topics: {target!r} не адрес чата")
+            info = await self.resolve(target)
+            ent = await self.client.get_entity(int(info["id"]))
+        else:
+            ent = self._entity(profile)
         r = await self.client(GetForumTopicsRequest(
             peer=ent, offset_date=None, offset_id=0, offset_topic=0, limit=100))
         return {"ok": True, "topics": sorted(t.id for t in r.topics)}
@@ -718,6 +807,17 @@ class Broker:
             except Exception:  # noqa: BLE001 — наблюдение вспомогательное
                 pass
             return {"ok": True, "count": len(out), "messages": out}
+        if target not in (None, "", "chat") and not str(target).strip().isdigit():
+            info = await self.resolve(target)
+            ent = await self.client.get_entity(int(info["id"]))
+            return await self._read_chat(ent, prof, limit, min_id, info["title"])
+        if str(target).strip().lstrip("-").isdigit():
+            maybe = str(target).strip()
+            if abs(int(maybe)) in await self._dialog_ids():
+                # это id чата, а не топик: читаем именно его
+                info = await self.resolve(maybe)
+                ent = await self.client.get_entity(int(info["id"]))
+                return await self._read_chat(ent, prof, limit, min_id, info["title"])
         topic = self._check_topic(prof, target, for_send=False)
         ent = self._entity(profile)
         msgs = []
@@ -736,6 +836,18 @@ class Broker:
                         "out": bool(getattr(m, "out", False)),
                         "row": row})
         return {"ok": True, "count": len(out), "messages": out}
+
+    async def _read_chat(self, ent, prof, limit, min_id, title=None):
+        msgs = []
+        async for m in self.client.iter_messages(ent, limit=int(limit), min_id=int(min_id)):
+            msgs.append(m)
+        out = []
+        for m in sorted(msgs, key=lambda x: x.id):
+            row = _row(m, prof)
+            out.append({"id": m.id, "topic": None, "date": row["date"],
+                        "from": row["from"], "text": m.text or "",
+                        "out": bool(getattr(m, "out", False)), "row": row})
+        return {"ok": True, "count": len(out), "target": title, "messages": out}
 
     async def download(self, profile, target, message_id):
         """Скачать медиа сообщения по явному запросу (спека
@@ -1117,35 +1229,67 @@ class Broker:
             req = json.loads(line.decode() or "{}")
             op = req.get("op")
             profile = req.get("profile") or "ssa"
+            ALLOWED = {
+                "ping": {"op", "profile"},
+                "whoami": {"op", "profile"},
+                "admins": {"op", "profile", "chat", "target", "address"},
+                "topics": {"op", "profile", "target", "chat", "address"},
+                "read": {"op", "profile", "target", "topic", "chat", "address",
+                         "limit", "min_id"},
+                "send": {"op", "profile", "target", "chat", "address", "text",
+                         "entities", "reply_to", "reply_inbound"},
+                "send_file": {"op", "profile", "target", "chat", "address",
+                              "path", "caption"},
+                "chat_info": {"op", "profile", "target", "chat", "address"},
+                "download": {"op", "profile", "target", "chat", "address",
+                             "message_id", "id"},
+                "watch": {"op", "profile", "target", "chat", "address", "min_id"},
+                "resolve": {"op", "profile", "address", "chat", "target"},
+                "dialogs": {"op", "profile", "limit"},
+            }
+            unknown = sorted(set(req) - ALLOWED.get(op, {"op"}))
+            if unknown:
+                res = {"ok": False, "error":
+                       f"неизвестные параметры {unknown} для {op!r} — отказ "
+                       "(подстановки чата профиля не будет)"}
+                writer.write((json.dumps(res, ensure_ascii=False) + "\n").encode())
+                await writer.drain()
+                return
+            # target/chat/address — один смысл: чат; topic — топик профиля
+            target = req.get("address") or req.get("chat") or req.get("target")
             if op == "ping":
                 res = {"ok": True, "channels": sorted(self.entities)}
             elif op == "whoami":
                 res = await self.whoami()
             elif op == "admins":
-                res = await self.admins(profile, req.get("chat"))
+                res = await self.admins(profile, target)
             elif op == "topics":
-                res = await self.topics(profile)
+                res = await self.topics(profile, target)
+            elif op == "resolve":
+                res = {"ok": True, **(await self.resolve(req.get("address") or target))}
+            elif op == "dialogs":
+                res = await self.dialogs(req.get("limit", 200))
             elif op == "read":
-                res = await self.read(profile, req.get("target"),
+                res = await self.read(profile, req.get("topic") or target,
                                       req.get("limit", 20), req.get("min_id", 0))
             elif op == "send":
-                res = await self.send(profile, req.get("target"),
+                res = await self.send(profile, target,
                                       req.get("text", ""),
                                       req.get("entities"),
                                       req.get("reply_to"),
                                       req.get("reply_inbound"))
             elif op == "send_file":
-                res = await self.send_file(profile, req.get("target"),
+                res = await self.send_file(profile, target,
                                            req.get("path", ""),
                                            req.get("caption"))
             elif op == "chat_info":
-                res = await self.chat_info(profile, req.get("target"))
+                res = await self.chat_info(profile, target)
             elif op == "download":
                 res = await self.download(
-                    profile, req.get("target"),
+                    profile, target,
                     req.get("message_id") or req.get("id"))
             elif op == "watch":
-                await self.watch(writer, profile, req.get("target"),
+                await self.watch(writer, profile, target,
                                  req.get("min_id", 0))
                 return
             else:
