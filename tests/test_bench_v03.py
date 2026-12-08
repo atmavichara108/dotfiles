@@ -186,3 +186,9 @@ def test_tool_gate_scalar_result_alias(mc):
          "expected_output": 50}]}
     r = g.run(task, "m")
     assert r["ok"] is True, r.get("error")
+
+
+def test_sandbox_is_outside_results():
+    mc = _load("mc_sandbox", os.path.join(BIN, "model_call.py"))
+    assert "bench/sandbox" not in mc.SANDBOX
+    assert mc.SANDBOX.startswith("/tmp/")

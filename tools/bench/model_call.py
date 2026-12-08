@@ -19,7 +19,10 @@ import subprocess
 import time
 
 TIMEOUT = 180
-SANDBOX = os.path.expanduser("~/.local/state/opencode/bench/sandbox")
+# Песочница ВНЕ каталога результатов: иначе модель с доступом к инструментам
+# читает и пишет наши же отчёты (пойман случай 08.12: модель записала
+# INCIDENT_*.json в каталог результатов и рассуждала о наших фикстурах).
+SANDBOX = "/tmp/opencode/bench-sandbox"
 
 
 def _sandbox():
