@@ -779,7 +779,10 @@ class Broker:
             ent = self._entity(profile)
         r = await self.client(GetForumTopicsRequest(
             peer=ent, offset_date=None, offset_id=0, offset_topic=0, limit=100))
-        return {"ok": True, "topics": sorted(t.id for t in r.topics)}
+        detail = [{"id": t.id, "title": getattr(t, "title", None),
+                   "closed": bool(getattr(t, "closed", False))} for t in r.topics]
+        return {"ok": True, "topics": sorted(t.id for t in r.topics),
+                "topics_detail": sorted(detail, key=lambda x: x["id"])}
 
     async def read(self, profile, target=None, limit=20, min_id=0, topic=None):
         prof = self._prof(profile)
