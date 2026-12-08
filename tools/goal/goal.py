@@ -406,11 +406,15 @@ def cmd_item_add(a):
                 "tier_source": "explicit" if tier else "",
                 "needs_tools": bool(getattr(a, "needs_tools", False)),
                 "context_heavy": bool(getattr(a, "context_heavy", False)),
+                "min_context": int(getattr(a, "min_context", 0) or 0),
+                "no_vision": bool(getattr(a, "no_vision", False)),
                 "model": "", "model_history": [],
                 "created_at": _now_s(), "updated_at": _now_s()}
         items.append(item)
         flags = [tier or "tier:?"] + (["tools"] if item["needs_tools"] else []) + \
-                (["ctx"] if item["context_heavy"] else [])
+                (["ctx"] if item["context_heavy"] else []) + \
+                ([f"min_ctx={item['min_context']}"] if item["min_context"] else []) + \
+                (["no_vision"] if item["no_vision"] else [])
         return f"ITEM {item['id']} → todo (записано): {a.text}  [{' '.join(flags)}]"
     return _mutate(a, fn)
 
@@ -561,6 +565,10 @@ def cmd_item_ls(a):
             line += f"  причина: {str(it['reason'])[:70]}"
         if it.get("tier"):
             line += f"  [{it['tier']}]"
+        if it.get("min_context"):
+            line += f" min_ctx={it['min_context']}"
+        if it.get("no_vision"):
+            line += " no_vision"
         if it.get("model"):
             line += f" model {it['model']}"
         print(line)
@@ -584,6 +592,10 @@ def _print_requirement(it):
         req.append("needs_tools")
     if it.get("context_heavy"):
         req.append("context_heavy")
+    if it.get("min_context"):
+        req.append(f"min_context={it['min_context']}")
+    if it.get("no_vision"):
+        req.append("no_vision")
     print(f"  требование к модели: {' '.join(req)}")
 
 
@@ -920,6 +932,10 @@ def main():
                          f"определяет классификатор Ротатора (§16)")
     ia.add_argument("--needs-tools", action="store_true", help="пункту нужны инструменты")
     ia.add_argument("--context-heavy", action="store_true", help="пункту нужен большой контекст")
+    ia.add_argument("--min-context", type=int, default=0,
+                    help="минимальное окно модели в токенах (ротатор отфильтрует меньшие)")
+    ia.add_argument("--no-vision", action="store_true",
+                    help="пункту заведомо не нужны изображения (не тратить vision-модели)")
     ia.add_argument("--slug", default="", help="общая цель (goal share): пункты видны всем участникам")
     ia.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     ia.set_defaults(func=cmd_item_add)

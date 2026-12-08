@@ -150,6 +150,13 @@ def check_tool():
         add(rc == 0 and "источник classifier" in out, "класс от классификатора",
             "записан с источником" if rc == 0 else out[:60])
 
+        rc, out = s("item", "add", "большой контекст", "--tier", "reason",
+                    "--context-heavy", "--min-context", "131072", "--no-vision")
+        rc2, out2 = s("item", "ls")
+        add(rc == 0 and "min_ctx=131072" in out2 and "no_vision" in out2,
+            "поля min_context/no_vision",
+            "записаны на пункте" if "min_ctx=131072" in out2 else out2[:80])
+
         rc, out = s("item", "add", "с tier", "--tier", "garbage")
         add(rc == 2, "tier валидируется (rc=2)",
             "неверный класс отклонён" if rc == 2 else f"ПРОБЛЕМА: rc={rc}")
