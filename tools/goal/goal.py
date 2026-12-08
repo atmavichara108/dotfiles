@@ -290,22 +290,41 @@ def _progress_line(items):
             f"todo {todo}")
 
 
+def _read_goal(a):
+    """Цель для команд пунктов: общая (--slug) или своя (--session)."""
+    slug = getattr(a, "slug", "") or ""
+    if slug:
+        return shared_load(slug)
+    return load(getattr(a, "session", "") or "")
+
+
+def _write_goal(a, g):
+    slug = getattr(a, "slug", "") or ""
+    if slug:
+        shared_save(g)
+    else:
+        save(g, getattr(a, "session", "") or "")
+
+
 def _mutate(a, fn):
     """Чтение-изменение-запись цели под файловой блокировкой, атомарно.
-    fn(g) возвращает False — запись не производится (ошибка в fn)."""
+    fn(g) возвращает False — запись не производится (ошибка в fn).
+    С --slug работает по общей цели: пункты видны всем участникам."""
+    slug = getattr(a, "slug", "") or ""
     session = getattr(a, "session", "") or ""
-    path = goal_path(session)
+    path = shared_path(slug) if slug else goal_path(session)
     if not os.path.exists(path):
-        print("NO-GOAL: активной цели нет — сначала /goal или goal set")
+        where = f"общей цели {slug}" if slug else "активной цели"
+        print(f"NO-GOAL: {where} нет — сначала /goal, goal set или goal share")
         sys.exit(3)
     with _goal_lock(path):
-        g = load(session)
+        g = _read_goal(a)
         if not g:
             print("NO-GOAL: файл цели не читается")
             sys.exit(3)
         rc = fn(g)
         if rc is not False:
-            save(g, session)
+            _write_goal(a, g)
     return rc
 
 
@@ -344,7 +363,30 @@ def _item_transition(a, target, field, value):
 
 
 def cmd_item_start(a):
-    return _item_transition(a, "doing", "", "")
+    """Взять пункт в работу. Гонка двух сессий на одном пункте: если пункт уже
+    в работе у другого владельца — отказ (rc=4), перехват только через --force
+    (условие 1 приёмки ЦУ, 08.12)."""
+    def fn(g):
+        it = _find_item(g, a.item_id)
+        if it is None:
+            print(f"НЕТ ПУНКТА {a.item_id} — список: goal item ls")
+            return False
+        me = a.session or ""
+        owner = it.get("owner") or ""
+        status = it.get("status")
+        if status == "done":
+            print(f"ПУНКТ {a.item_id} уже done — брать в работу нечего")
+            return False
+        if status == "doing" and owner and owner != me and not a.force:
+            print(f"ЗАНЯТ: пункт {a.item_id} уже в работе у {owner} — отказ")
+            print("  перехват осознанно: goal item start %s --force" % a.item_id)
+            sys.exit(4)
+        it["status"] = "doing"
+        it["owner"] = me or owner
+        it["updated_at"] = _now_s()
+        extra = f" (перехват у {owner})" if status == "doing" and owner and owner != me else ""
+        print(f"ITEM {it['id']} → doing: {it.get('text')}{extra}")
+    return _mutate(a, fn)
 
 
 def cmd_item_done(a):
@@ -356,7 +398,7 @@ def cmd_item_block(a):
 
 
 def cmd_item_ls(a):
-    g = load(getattr(a, "session", "") or "")
+    g = _read_goal(a)
     if not g:
         print("NO-GOAL: активной цели нет")
         sys.exit(3)
@@ -378,7 +420,7 @@ def cmd_item_ls(a):
 def cmd_next(a):
     """Очередь исполнителя: сначала недоделанный doing (возобновление), потом
     первый todo. Коды: 0 — есть пункт или все закрыты; 3 — цели нет."""
-    g = load(getattr(a, "session", "") or "")
+    g = _read_goal(a)
     if not g:
         print("NO-GOAL")
         sys.exit(3)
@@ -402,7 +444,7 @@ def cmd_next(a):
 
 
 def cmd_progress(a):
-    g = load(getattr(a, "session", "") or "")
+    g = _read_goal(a)
     if not g:
         print("NO-GOAL")
         sys.exit(3)
@@ -412,7 +454,7 @@ def cmd_progress(a):
 def cmd_marker(a):
     """Детерминированный финал цикла: печатает маркер по состоянию пунктов.
     Финал не зависит от того, что агент помнит — только от файла на диске."""
-    g = load(getattr(a, "session", "") or "")
+    g = _read_goal(a)
     if not g:
         print("LOOP-NO-GOAL")
         sys.exit(3)
@@ -653,39 +695,49 @@ def main():
 
     ia = itsub.add_parser("add", help="Добавить пункт (todo)")
     ia.add_argument("text")
+    ia.add_argument("--slug", default="", help="общая цель (goal share): пункты видны всем участникам")
     ia.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     ia.set_defaults(func=cmd_item_add)
 
     ist = itsub.add_parser("start", help="Взять пункт в работу (doing — точка возобновления)")
     ist.add_argument("item_id")
+    ist.add_argument("--force", action="store_true",
+                     help="Перехватить пункт, уже взятый другой сессией (осознанно)")
+    ist.add_argument("--slug", default="", help="общая цель (goal share)")
     ist.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     ist.set_defaults(func=cmd_item_start)
 
     idn = itsub.add_parser("done", help="Закрыть пункт с evidence")
     idn.add_argument("item_id")
     idn.add_argument("--evidence", default="")
+    idn.add_argument("--slug", default="", help="общая цель (goal share)")
     idn.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     idn.set_defaults(func=cmd_item_done)
 
     ib = itsub.add_parser("block", help="Заблокировать пункт с причиной")
     ib.add_argument("item_id")
     ib.add_argument("--reason", default="")
+    ib.add_argument("--slug", default="", help="общая цель (goal share)")
     ib.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     ib.set_defaults(func=cmd_item_block)
 
     ils = itsub.add_parser("ls", help="Список пунктов со статусами")
+    ils.add_argument("--slug", default="", help="общая цель (goal share)")
     ils.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     ils.set_defaults(func=cmd_item_ls)
 
     nx = sub.add_parser("next", help="Следующий пункт для исполнения (очередь цикла)")
+    nx.add_argument("--slug", default="", help="общая цель (goal share)")
     nx.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     nx.set_defaults(func=cmd_next)
 
     prg = sub.add_parser("progress", help="Прогресс по пунктам")
+    prg.add_argument("--slug", default="", help="общая цель (goal share)")
     prg.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     prg.set_defaults(func=cmd_progress)
 
     mrk = sub.add_parser("marker", help="Маркер финала цикла: LOOP-DONE|BLOCKED|BUDGET|NO-GOAL")
+    mrk.add_argument("--slug", default="", help="общая цель (goal share)")
     mrk.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     mrk.set_defaults(func=cmd_marker)
 
