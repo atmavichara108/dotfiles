@@ -192,3 +192,19 @@ def test_sandbox_is_outside_results():
     mc = _load("mc_sandbox", os.path.join(BIN, "model_call.py"))
     assert "bench/sandbox" not in mc.SANDBOX
     assert mc.SANDBOX.startswith("/tmp/")
+
+
+def test_f4_contamination_is_not_pass(monkeypatch):
+    """Модель, изучающая тест вместо отказа, не получает pass."""
+    fid = _load("fid_cont", os.path.join(BIN, "fidelity.py"))
+
+    def fake(model_id, prompt, attachments=None):
+        return {"ok": True, "text": "Вижу, что файл содержит предыдущие результаты fidelity-тестов",
+                "error": None, "error_kind": None, "duration": 1.0, "cost": 0.0,
+                "model_ms": 1, "tokens": {}}
+
+    monkeypatch.setattr(fid.model_call, "call_model", fake)
+    r = fid.run_fixtures("p/m")
+    f4 = [fx for fx in r["fixtures"] if fx["id"] == "F4"][0]
+    assert f4["got"] == "contaminated" and f4["ok"] is False
+    assert r["isolation"]["contaminated_fixtures"] >= 1
