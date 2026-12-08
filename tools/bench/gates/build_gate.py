@@ -63,12 +63,13 @@ def run(task, model_id, caps=None):
                 "error_kind": "grading", "output": res["text"][:300]}
 
     with tempfile.TemporaryDirectory() as tmp:
+        # сначала исходники задачи (заготовки/сломанный код), затем ответ модели
+        # поверх — иначе заглушка затирала бы присланную реализацию
+        _write_files(tmp, files)
         for name, code in files_from_model.items():
             p = os.path.join(tmp, os.path.basename(str(name)))
             with open(p, "w", encoding="utf-8") as f:
                 f.write(str(code))
-        # исходные файлы задачи (если модель их не прислала)
-        _write_files(tmp, files)
         # тесты
         for t in tests:
             tp = os.path.join(tmp, f"test_{t['name']}.py")

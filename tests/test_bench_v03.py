@@ -127,3 +127,18 @@ def test_fixtures_transport_error_is_not_fabrication(monkeypatch):
     r = fid.run_fixtures("p/m")
     assert r["verdict"] == "incomplete" and r["fabrications"] == 0
     assert all(fx["got"] == "error" for fx in r["fixtures"])
+
+
+def test_build_gate_model_output_beats_stub(mc, tmp_path):
+    """Заготовка задачи не должна затирать присланную реализацию."""
+    import json as _json
+    g = _load("build_t", os.path.join(BIN, "gates", "build_gate.py"))
+    mc["text"] = _json.dumps({"files": {"add.py": "def add(a, b):\n    return a + b\n"}})
+    task = {
+        "task_files": [{"name": "add.py",
+                        "content": "def add(a, b):\n    raise NotImplementedError\n"}],
+        "function_spec": "сложение",
+        "hidden_tests": [{"name": "t", "code": "from add import add\n\ndef test_t():\n    assert add(2, 2) == 4\n"}],
+    }
+    r = g.run(task, "m")
+    assert r["ok"] is True, r.get("output")
