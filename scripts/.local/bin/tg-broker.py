@@ -781,7 +781,7 @@ class Broker:
             peer=ent, offset_date=None, offset_id=0, offset_topic=0, limit=100))
         return {"ok": True, "topics": sorted(t.id for t in r.topics)}
 
-    async def read(self, profile, target, limit=20, min_id=0):
+    async def read(self, profile, target=None, limit=20, min_id=0, topic=None):
         prof = self._prof(profile)
         if prof.get("targeted"):
             # hr-режим: цель — @username или числовой id, обязательна, в белом
@@ -807,6 +807,31 @@ class Broker:
             except Exception:  # noqa: BLE001 — наблюдение вспомогательное
                 pass
             return {"ok": True, "count": len(out), "messages": out}
+        # адрес + топик: конкретный топик именно этой группы (а не профиля)
+        if topic is not None and target not in (None, "", "chat"):
+            info = await self.resolve(target)
+            ent = await self.client.get_entity(int(info["id"]))
+            from telethon.tl.functions.messages import GetForumTopicsRequest
+            r = await self.client(GetForumTopicsRequest(
+                peer=ent, offset_date=None, offset_id=0, offset_topic=0, limit=100))
+            known = {t.id for t in r.topics}
+            if int(topic) not in known:
+                raise ValueError(
+                    f"топика {topic} нет в группе {info['title']!r} "
+                    f"(есть: {sorted(known)}) — отказ")
+            msgs = []
+            async for m in self.client.iter_messages(
+                    ent, limit=int(limit), min_id=int(min_id), reply_to=int(topic)):
+                msgs.append(m)
+            out = []
+            for m in sorted(msgs, key=lambda x: x.id):
+                row = _row(m, prof)
+                out.append({"id": m.id, "topic": int(topic), "date": row["date"],
+                            "from": row["from"], "text": m.text or "",
+                            "out": bool(getattr(m, "out", False)), "row": row})
+            return {"ok": True, "count": len(out), "target": info["title"],
+                    "messages": out}
+
         if target not in (None, "", "chat") and not str(target).strip().isdigit():
             info = await self.resolve(target)
             ent = await self.client.get_entity(int(info["id"]))
@@ -1270,8 +1295,9 @@ class Broker:
             elif op == "dialogs":
                 res = await self.dialogs(req.get("limit", 200))
             elif op == "read":
-                res = await self.read(profile, req.get("topic") or target,
-                                      req.get("limit", 20), req.get("min_id", 0))
+                res = await self.read(profile, target,
+                                      req.get("limit", 20), req.get("min_id", 0),
+                                      topic=req.get("topic"))
             elif op == "send":
                 res = await self.send(profile, target,
                                       req.get("text", ""),
