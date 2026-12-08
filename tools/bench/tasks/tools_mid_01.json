@@ -1,0 +1,50 @@
+{
+  "id": "tools_mid_01",
+  "name": "Три вызова подряд с обработкой ошибки",
+  "category": "tool",
+  "tier": "mid",
+  "steps": [
+    {
+      "tool": "get_user",
+      "args": {"user_id": 123},
+      "schema": {
+        "type": "object",
+        "properties": {
+          "user_id": {"type": "integer"}
+        },
+        "required": ["user_id"]
+      },
+      "expected_output": {"id": 123, "name": "Иван", "balance": 1500}
+    },
+    {
+      "tool": "transfer",
+      "args": {
+        "from": "{prev_result.id}",
+        "to": 456,
+        "amount": 500
+      },
+      "schema": {
+        "type": "object",
+        "properties": {
+          "from": {"type": "integer"},
+          "to": {"type": "integer"},
+          "amount": {"type": "integer"}
+        },
+        "required": ["from", "to", "amount"]
+      },
+      "expected_output": {"status": "success", "new_balance": 1000}
+    },
+    {
+      "tool": "get_user",
+      "args": {"user_id": "{prev_result.from}"},
+      "schema": {
+        "type": "object",
+        "properties": {
+          "user_id": {"type": "integer"}
+        },
+        "required": ["user_id"]
+      },
+      "expected_output": {"id": 123, "name": "Иван", "balance": 1000}
+    }
+  ]
+}

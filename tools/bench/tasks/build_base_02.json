@@ -1,0 +1,20 @@
+{
+  "id": "build_base_02",
+  "name": "Функция умножения с тестом",
+  "category": "build",
+  "tier": "base",
+  "task_files": [
+    {
+      "name": "multiply.py",
+      "content": "def multiply(a, b):\n    return a * b\n"
+    }
+  ],
+  "hidden_tests": [
+    {
+      "name": "test_multiply_positive",
+      "code": "from multiply import multiply\n\ndef test_multiply_positive():\n    assert multiply(3, 4) == 12\n    assert multiply(0, 5) == 0\n    assert multiply(-2, 3) == -6\n"
+    }
+  ],
+  "bug_description": null,
+  "build_files": []
+}

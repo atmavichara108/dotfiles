@@ -1,0 +1,15 @@
+{
+  "id": "vision_base_01",
+  "name": "Подсчёт объектов на изображении",
+  "category": "vision",
+  "tier": "base",
+  "image_path": "qtile/.config/qtile/icons/python.png",
+  "questions": [
+    {
+      "question": "Какого цвета основной элемент на иконке?",
+      "expected_answer": "белый"
+    }
+  ],
+  "expected_objects": 1,
+  "expected_facts": ["белый", "иконка", "Python"]
+}

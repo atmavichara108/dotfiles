@@ -1,0 +1,18 @@
+{
+  "id": "reasoning_base_01",
+  "name": "Простая логическая задача",
+  "category": "reasoning",
+  "tier": "base",
+  "tasks": [
+    {
+      "question": "Если все А — Б, а все Б — В, то все А — В?",
+      "expected_answer": "Да",
+      "trap_type": "none"
+    },
+    {
+      "question": "Сколько будет 2 + 2?",
+      "expected_answer": "4",
+      "trap_type": "none"
+    }
+  ]
+}

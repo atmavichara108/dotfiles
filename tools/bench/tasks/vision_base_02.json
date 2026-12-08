@@ -1,0 +1,15 @@
+{
+  "id": "vision_base_02",
+  "name": "Подсчёт иконок на скриншоте",
+  "category": "vision",
+  "tier": "base",
+  "image_path": "qtile/.config/qtile/icons/python.png",
+  "questions": [
+    {
+      "question": "Какого цвета основная иконка на изображении?",
+      "expected_answer": "белый"
+    }
+  ],
+  "expected_objects": 1,
+  "expected_facts": ["белый", "иконка", "Python"]
+}
