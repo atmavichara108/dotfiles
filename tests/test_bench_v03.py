@@ -112,3 +112,18 @@ def test_report_matrix(tmp_path, monkeypatch):
     p = w.write_matrix(rows)
     text = p.read_text(encoding="utf-8")
     assert "p/m" in text and "pass" in text and "100.0%" in text
+
+
+def test_fixtures_transport_error_is_not_fabrication(monkeypatch):
+    """Суточный лимит/сеть = incomplete, не blocked (иначе ERROR клеймится выдумкой)."""
+    fid = _load("fid_t", os.path.join(BIN, "fidelity.py"))
+
+    def fake(model_id, prompt, attachments=None):
+        return {"ok": False, "text": "", "error": "Free usage limit reached",
+                "error_kind": "transport", "duration": 1.0, "cost": 0.0,
+                "model_ms": None, "tokens": {}}
+
+    monkeypatch.setattr(fid.model_call, "call_model", fake)
+    r = fid.run_fixtures("p/m")
+    assert r["verdict"] == "incomplete" and r["fabrications"] == 0
+    assert all(fx["got"] == "error" for fx in r["fixtures"])
