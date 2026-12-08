@@ -666,8 +666,13 @@ def _shared_index():
             continue
         if g.get("status") in ("done", "dropped"):
             continue
+        items = _ensure_items(g)
+        # Цель, у которой все пункты закрыты, в подсказку не попадает: работа
+        # кончена, подсказка не должна шуметь (мелочь из закрытия мандата ЦУ).
+        if items and all(it.get("status") == "done" for it in items):
+            continue
         out.append((slug, str(g.get("objective", ""))[:60],
-                    _progress_line(_ensure_items(g)) if g.get("items") else "без пунктов"))
+                    _progress_line(items) if items else "без пунктов"))
     return out
 
 
