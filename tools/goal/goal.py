@@ -21,7 +21,7 @@
 Принцип: цель — объект, агрегат — производное. Каждый пишет ТОЛЬКО свой вклад
 (участник + сайдкар сессии), общий файл цели не перезаписывается целиком.
 """
-import argparse, fcntl, json, os, sys
+import argparse, fcntl, json, os, sys, time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -43,6 +43,7 @@ def _atomic_write(path, data):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
+        _sweep_tmp(d)
     finally:
         if os.path.exists(tmp):
             try:
@@ -51,10 +52,28 @@ def _atomic_write(path, data):
                 pass
 
 
+def _sweep_tmp(d, age_s=60):
+    """Остатки временных файлов после жёсткого обрыва (SIGKILL): убираем только
+    свои по формату и старше age_s — живую запись не трогаем."""
+    try:
+        now = time.time()
+        for name in os.listdir(d):
+            if name.startswith(".") and name.endswith(".tmp"):
+                fp = os.path.join(d, name)
+                try:
+                    if now - os.path.getmtime(fp) > age_s:
+                        os.unlink(fp)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
 @contextmanager
 def _goal_lock(path):
     """Эксклюзивная блокировка на чтение-изменение-запись: две сессии в общей
-    цели не затирают пункты друг друга (WP-1). Никаких ожиданий дольше 10 с."""
+    цели не затирают пункты друг друга (WP-1). Таймаута нет: ждём столько,
+    сколько держит другой процесс — иначе рискуем потерять пункт."""
     lock_path = path + ".lock"
     os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -290,12 +309,35 @@ def _progress_line(items):
             f"todo {todo}")
 
 
-def _read_goal(a):
-    """Цель для команд пунктов: общая (--slug) или своя (--session)."""
+def _goal_path_for(a):
     slug = getattr(a, "slug", "") or ""
     if slug:
-        return shared_load(slug)
-    return load(getattr(a, "session", "") or "")
+        return shared_path(slug)
+    return goal_path(getattr(a, "session", "") or "")
+
+
+def _load_file(path):
+    """(данные, ошибка). Ошибка не None — файл есть, но повреждён: это не «цели
+    нет», диагностика обязана различать (дефект 3 приёмки ЦУ, 08.12)."""
+    if not os.path.exists(path):
+        return None, None
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f), None
+    except Exception as e:  # noqa: BLE001
+        return None, f"{type(e).__name__}: {e}"
+
+
+def _read_goal(a):
+    """Цель для команд: общая (--slug) или своя (--session). Повреждённый файл —
+    отдельный код 6 и прямое сообщение, а не «цели нет»."""
+    path = _goal_path_for(a)
+    g, err = _load_file(path)
+    if err:
+        print(f"ПОВРЕЖДЁН: файл цели {path} — {err}")
+        print("  файл не перезаписываю; разбор вручную (рядом .lock/.tmp)")
+        sys.exit(6)
+    return g
 
 
 def _write_goal(a, g):
@@ -307,12 +349,13 @@ def _write_goal(a, g):
 
 
 def _mutate(a, fn):
-    """Чтение-изменение-запись цели под файловой блокировкой, атомарно.
-    fn(g) возвращает False — запись не производится (ошибка в fn).
-    С --slug работает по общей цели: пункты видны всем участникам."""
+    """Чтение-изменение-запись под блокировкой, атомарно.
+
+    fn(g) возвращает False (ошибка — запись не нужна) либо строку-сообщение.
+    Сообщение печатается ПОСЛЕ записи: вывод не врёт о том, что уже на диске
+    (дефект 3 приёмки ЦУ, 08.12)."""
     slug = getattr(a, "slug", "") or ""
-    session = getattr(a, "session", "") or ""
-    path = shared_path(slug) if slug else goal_path(session)
+    path = _goal_path_for(a)
     if not os.path.exists(path):
         where = f"общей цели {slug}" if slug else "активной цели"
         print(f"NO-GOAL: {where} нет — сначала /goal, goal set или goal share")
@@ -320,12 +363,15 @@ def _mutate(a, fn):
     with _goal_lock(path):
         g = _read_goal(a)
         if not g:
-            print("NO-GOAL: файл цели не читается")
+            print("NO-GOAL: цель пуста или не читается")
             sys.exit(3)
         rc = fn(g)
-        if rc is not False:
-            _write_goal(a, g)
-    return rc
+        if rc is False:
+            return False
+        _write_goal(a, g)
+        if isinstance(rc, str) and rc:
+            print(rc)
+        return rc
 
 
 def cmd_item_add(a):
@@ -339,33 +385,13 @@ def cmd_item_add(a):
                 "owner": a.session or "", "evidence": "", "reason": "",
                 "created_at": _now_s(), "updated_at": _now_s()}
         items.append(item)
-        print(f"ITEM {item['id']} → todo: {a.text}")
-    return _mutate(a, fn)
-
-
-def _item_transition(a, target, field, value):
-    def fn(g):
-        it = _find_item(g, a.item_id)
-        if it is None:
-            print(f"НЕТ ПУНКТА {a.item_id} — список: goal item ls")
-            return False
-        if it.get("status") == "done" and target != "done":
-            print(f"ПУНКТ {a.item_id} уже done — переход в {target} не делаю")
-            return False
-        it["status"] = target
-        it["owner"] = a.session or it.get("owner", "")
-        it["updated_at"] = _now_s()
-        if field and value:
-            it[field] = value
-        extra = f" — {value}" if value else ""
-        print(f"ITEM {it['id']} → {target}: {it.get('text')}{extra}")
+        return f"ITEM {item['id']} → todo (записано): {a.text}"
     return _mutate(a, fn)
 
 
 def cmd_item_start(a):
-    """Взять пункт в работу. Гонка двух сессий на одном пункте: если пункт уже
-    в работе у другого владельца — отказ (rc=4), перехват только через --force
-    (условие 1 приёмки ЦУ, 08.12)."""
+    """Взять пункт в работу. Гонка двух сессий: если пункт уже doing у другого
+    владельца — отказ (rc=4), перехват только осознанно через --force."""
     def fn(g):
         it = _find_item(g, a.item_id)
         if it is None:
@@ -378,23 +404,60 @@ def cmd_item_start(a):
             print(f"ПУНКТ {a.item_id} уже done — брать в работу нечего")
             return False
         if status == "doing" and owner and owner != me and not a.force:
-            print(f"ЗАНЯТ: пункт {a.item_id} уже в работе у {owner} — отказ")
+            print(f"ЗАНЯТ: пункт {a.item_id} уже в работе у {owner} — отказ (rc=4)")
             print("  перехват осознанно: goal item start %s --force" % a.item_id)
             sys.exit(4)
         it["status"] = "doing"
         it["owner"] = me or owner
         it["updated_at"] = _now_s()
         extra = f" (перехват у {owner})" if status == "doing" and owner and owner != me else ""
-        print(f"ITEM {it['id']} → doing: {it.get('text')}{extra}")
+        return f"ITEM {it['id']} → doing (записано): {it.get('text')}{extra}"
     return _mutate(a, fn)
 
 
 def cmd_item_done(a):
-    return _item_transition(a, "done", "evidence", a.evidence)
+    """Гейт в коде: пункт закрывается только с evidence (дефект 2 приёмки ЦУ).
+    Осознанно без доказательства — только --force, и это видно в записи."""
+    def fn(g):
+        it = _find_item(g, a.item_id)
+        if it is None:
+            print(f"НЕТ ПУНКТА {a.item_id} — список: goal item ls")
+            return False
+        if it.get("status") == "done":
+            print(f"ПУНКТ {a.item_id} уже done")
+            return False
+        ev = (a.evidence or "").strip()
+        if not ev and not getattr(a, "force", False):
+            print(f"ОТКАЗ: пункт {a.item_id} закрывается только с evidence (rc=5)")
+            print('  укажите: goal item done %s --evidence "команда, rc, результат"' % a.item_id)
+            print("  осознанно без доказательства: --force")
+            sys.exit(5)
+        if not ev:
+            ev = "закрыто без evidence осознанно (--force)"
+        it["status"] = "done"
+        it["owner"] = a.session or it.get("owner", "")
+        it["evidence"] = ev
+        it["updated_at"] = _now_s()
+        return f"ITEM {it['id']} → done (записано): {it.get('text')} — {ev}"
+    return _mutate(a, fn)
 
 
 def cmd_item_block(a):
-    return _item_transition(a, "blocked", "reason", a.reason)
+    def fn(g):
+        it = _find_item(g, a.item_id)
+        if it is None:
+            print(f"НЕТ ПУНКТА {a.item_id} — список: goal item ls")
+            return False
+        if it.get("status") == "done":
+            print(f"ПУНКТ {a.item_id} уже done — блокировать нечего")
+            return False
+        reason = (a.reason or "").strip() or "без причины"
+        it["status"] = "blocked"
+        it["owner"] = a.session or it.get("owner", "")
+        it["reason"] = reason
+        it["updated_at"] = _now_s()
+        return f"ITEM {it['id']} → blocked (записано): {it.get('text')} — {reason}"
+    return _mutate(a, fn)
 
 
 def cmd_item_ls(a):
@@ -511,7 +574,7 @@ def cmd_set(a):
 
 
 def cmd_show(a):
-    g = load(getattr(a, 'session', None))
+    g = _read_goal(a)
     if not g:
         print("Активной цели нет.")
         return
@@ -529,6 +592,18 @@ def cmd_show(a):
         print("Evidence:")
         for e in g["evidence"]:
             print(f"  - {e}")
+    items = g.get("items") or []
+    if items:
+        print()
+        print(f"Пункты: {_progress_line(items)}")
+        for it in items:
+            line = (f"  {ITEM_MARKS.get(it.get('status'), '[?]')} "
+                    f"{it.get('id')} {it.get('text')}")
+            if it.get("evidence"):
+                line += f"  evidence: {str(it['evidence'])[:60]}"
+            if it.get("reason"):
+                line += f"  причина: {str(it['reason'])[:60]}"
+            print(line)
 
 
 def cmd_done(a):
@@ -633,6 +708,7 @@ def main():
     s.set_defaults(func=cmd_set)
 
     sh = sub.add_parser("show", help="Показать текущую цель")
+    sh.add_argument("--slug", default="", help="общая цель (goal share)")
     sh.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""), help="id сессии (для сайдкара)")
     sh.set_defaults(func=cmd_show)
 
@@ -710,6 +786,8 @@ def main():
     idn = itsub.add_parser("done", help="Закрыть пункт с evidence")
     idn.add_argument("item_id")
     idn.add_argument("--evidence", default="")
+    idn.add_argument("--force", action="store_true",
+                     help="Закрыть без evidence осознанно (запись пометит это)")
     idn.add_argument("--slug", default="", help="общая цель (goal share)")
     idn.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     idn.set_defaults(func=cmd_item_done)
