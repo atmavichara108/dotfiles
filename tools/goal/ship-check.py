@@ -7,7 +7,8 @@
      гонка за пункт, маркеры финала, повреждённый файл);
   2) слои команд /loop — общий слой (~/.config/opencode), dotfiles и каждый проект
      с .opencode: старая версия (5 verify-циклов) или новая (пункты+маркеры);
-  3) канон Р-Д-090 (внутри общей цели — файл, не письма) в AGENTS.md.
+  3) каноны Р-Д-090 (внутри общей цели — файл, не письма) и Р-Д-091
+     (цель = чек-лист пунктов, маркеры финала) в AGENTS.md.
 
 Выход: 0 — всё в порядке; 1 — есть расхождения (печатается, что чинить).
 Ничего не меняет: read-only + временная тестовая цель, которая удаляется.
@@ -178,8 +179,15 @@ def check_layers():
         add("Р-Д-090" in text, "канон Р-Д-090 (AGENTS.md)",
             "правило «внутри общей цели — файл, не письма»" if "Р-Д-090" in text
             else "НЕТ в общем слое AGENTS.md")
+        markers = ("LOOP-DONE", "LOOP-BLOCKED", "LOOP-BUDGET", "LOOP-NO-GOAL")
+        missing = [m for m in markers if m not in text]
+        add("Р-Д-091" in text and not missing, "канон Р-Д-091 (AGENTS.md)",
+            "цель = чек-лист пунктов, маркеры названы" if not missing
+            else f"нет маркеров: {', '.join(missing)}"
+            if "Р-Д-091" in text else "НЕТ в общем слое AGENTS.md")
     else:
         add(False, "канон Р-Д-090", "нет общего AGENTS.md")
+        add(False, "канон Р-Д-091", "нет общего AGENTS.md")
 
 
 def main():
