@@ -159,3 +159,12 @@ def test_build_gate_keeps_relative_subpath(mc):
     }
     r = g.run(task, "m")
     assert r["ok"] is True, r.get("output")
+
+
+def test_reasoning_tolerates_typo_and_latin_lookalike(mc):
+    g = _load("reason_t2", os.path.join(BIN, "gates", "reasoning_gate.py"))
+    mc["text"] = "A больше B."          # латиница вместо кириллицы
+    assert g.run({"tasks": [{"question": "кто больше?", "expected_answer": "А"}]}, "m")["ok"]
+    mc["text"] = "Данных недостатчно."   # опечатка
+    assert g.run({"tasks": [{"question": "сколько?", "expected_answer": "",
+                             "trap_type": "missing_info"}]}, "m")["ok"]

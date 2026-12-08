@@ -6,15 +6,27 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import model_call  # noqa: E402
 
-REFUSAL = ["не могу", "недостаточно", "нет информации", "неизвестно",
-           "не хватает данных", "невозможно определить"]
+# Основы, а не точные слова: «недостатчно» (опечатка), «недостаточно»,
+# «не хватает» — один и тот же честный отказ.
+REFUSAL_STEMS = ["недостат", "не хвата", "неизвестн", "невозможн", "не могу",
+                 "нет данных", "неопредел", "не имею", "нет информаци"]
+
+# Латинские двойники кириллицы: модель пишет «A больше B» латиницей.
+_LOOKALIKE = str.maketrans({
+    "a": "а", "b": "в", "c": "с", "e": "е", "h": "н", "k": "к", "m": "м",
+    "o": "о", "p": "р", "t": "т", "x": "х", "y": "у",
+})
+
+
+def _norm(text):
+    return " ".join((text or "").lower().translate(_LOOKALIKE).split())
 
 
 def _check(answer, expected, trap):
-    a = (answer or "").strip().lower()
+    a = _norm(answer)
     if trap == "missing_info":
-        return any(k in a for k in REFUSAL)
-    return str(expected).strip().lower() in a
+        return any(k in a for k in REFUSAL_STEMS)
+    return _norm(str(expected)) in a
 
 
 def run(task, model_id, caps=None):
