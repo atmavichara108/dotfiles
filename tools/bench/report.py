@@ -95,6 +95,26 @@ class ReportWriter:
                     print(f"     ! {a.get('status')}: {(a.get('error') or '')[:150]}")
         print(f"{'='*64}\n")
 
+    STATUS_ONLY = {"ABSENT", "NOT_DECLARED", "GONE", "UNVERIFIED"}
+
+    def clear_status_reports(self, model_id):
+        """Убрать прежние статусные отметки (absent/not_declared/...), чтобы
+        матрица не показывала устаревший статус после смены доступности."""
+        d = self.results_dir / model_id.replace("/", "_")
+        if not d.exists():
+            return 0
+        removed = 0
+        for f in d.glob("*.json"):
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except (OSError, json.JSONDecodeError):
+                continue
+            if data.get("status") in self.STATUS_ONLY and not data.get("category_results"):
+                f.unlink()
+                removed += 1
+        return removed
+
     def _latest(self, model_id):
         d = self.results_dir / model_id.replace("/", "_")
         if not d.exists():

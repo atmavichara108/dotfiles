@@ -75,7 +75,9 @@ def load_catalog(force=False):
                              capture_output=True, text=True, timeout=60)
         for m in json.loads(out.stdout).get("data", []):
             mid = f"{m.get('providerID')}/{m.get('id')}"
-            ids.add(mid)
+            # /api/model даёт только capabilities: членство берём из
+            # `opencode --standalone models` (фоновый каталог бывает устаревшим
+            # и держит удалённые декларации)
             api_caps[mid] = m.get("capabilities") or {}
     except Exception as e:  # noqa: BLE001
         print(f"[catalog] /api/model: {e}", file=sys.stderr)
@@ -347,6 +349,7 @@ def main():
             model_id = entry if isinstance(entry, str) else f"{entry['provider']}/{entry['model']}"
             prio = 0 if isinstance(entry, str) else entry.get("priority", 0)
             status, source, _prov = providers.availability(model_id, model_id in catalog)
+            reporter.clear_status_reports(model_id)
             counts[status] = counts.get(status, 0) + 1
             rows.append((status, prio, model_id, source))
             if status != "RUNNABLE":
