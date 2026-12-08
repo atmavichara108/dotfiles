@@ -91,7 +91,10 @@ def load_catalog(force=False):
     except (OSError, json.JSONDecodeError):
         pass
     _CATALOG = {
-        mid: (api_caps.get(mid) or decl.get(mid) or cached.get(mid) or {})
+        # приоритет: наша декларация (мы её правим осознанно) → каталог
+        # OpenCode → кэш. Иначе устаревший каталог говорил «image», а
+        # провайдер отвечал «does not support image input».
+        mid: (decl.get(mid) or api_caps.get(mid) or cached.get(mid) or {})
         for mid in ids
     }
     # capabilities, добытые хоть раз, не теряются между прогонами: пустой ответ
