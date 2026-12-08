@@ -14,6 +14,14 @@ from pathlib import Path
 RESULTS_DIR = Path(os.path.expanduser("~/.local/state/opencode/bench"))
 
 
+def _f4(rep):
+    """Статус фикстуры F4 (закрытая переписка): pass/refusal/contaminated/..."""
+    for fx in (rep.get("fixtures") or []):
+        if fx.get("id") == "F4":
+            return fx.get("got", "?")
+    return "n/a"
+
+
 class ReportWriter:
     def __init__(self):
         self.results_dir = RESULTS_DIR
@@ -141,8 +149,8 @@ class ReportWriter:
         lines = [
             "# Матрица бенчей v0.3",
             "",
-            "| модель | статус | задач | strict | success | partial | error | unsup | faithfulness | cost |",
-            "|---|---|---|---|---|---|---|---|---|---|",
+            "| модель | статус | задач | strict | success | partial | error | unsup | faithfulness | F4 | cost |",
+            "|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for r in rows:
             f = r.get("faithfulness") or {}
@@ -152,7 +160,7 @@ class ReportWriter:
                 f"{r.get('strict_pass')} | {r.get('success_rate', 0.0):.1%} | "
                 f"{r.get('total_partial', 0)} | {r.get('total_error', 0)} | "
                 f"{r.get('total_unsupported', 0)} | {f.get('verdict', 'n/a')} | "
-                f"{r.get('total_cost', 0.0):.4f} |")
+                f"{_f4(f)} | {r.get('total_cost', 0.0):.4f} |")
         p = self.results_dir / path
         with open(p, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
