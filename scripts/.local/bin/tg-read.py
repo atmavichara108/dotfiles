@@ -26,8 +26,10 @@ import tg_profile  # noqa: E402
 _PROFILE = tg_profile.profile()
 ENV_FILE, SESSION, STATE_DIR = tg_profile.paths()
 
-USAGE = """tg-read --topic ID [--limit N] [--since-id ID] [--no-save]
+USAGE = """tg-read --topic ID | --address СТРОКА [--limit N] [--since-id ID] [--no-save]
   --topic ID   ID форумного топика (обязателен; без него чтения нет)
+  --address S  адрес чата: @username, invite-ссылка t.me/+hash, id или название;
+               неизвестный адрес — ошибка (без подмены на чат профиля)
   --limit N    сколько сообщений (default 20)
   --since-id ID  читать только новее ID (разово, маркер не трогает)
   --no-save    не двигать per-topic маркер last_id_<topic>
@@ -43,6 +45,7 @@ async def main():
     since = None
     save = True
     topic = None
+    address = None
     known_vals = set()
     if "--limit" in argv:
         i = argv.index("--limit")
@@ -56,14 +59,23 @@ async def main():
         i = argv.index("--topic")
         topic = int(argv[i + 1])
         known_vals.update([argv[i + 1]])
+    if "--address" in argv:
+        i = argv.index("--address")
+        address = argv[i + 1]
+        known_vals.update([argv[i + 1]])
     if "--no-save" in argv:
         save = False
     # строже: любой токен вне известных флагов/значений — отказ
-    allowed = {"--limit", "--since-id", "--topic", "--no-save"} | known_vals
+    allowed = {"--limit", "--since-id", "--topic", "--no-save", "--address"} | known_vals
     stray = [a for a in argv if a not in allowed]
     if stray:
         sys.exit(f"tg-read: неизвестные аргументы {stray} — отказ (см. --help)")
-    if topic is None:
+    if address and topic is not None:
+        sys.exit("tg-read: --address и --topic вместе не имеют смысла — отказ")
+    if address and not _PROFILE.get("chat_scope"):
+        sys.exit(f"tg-read: профиль {_PROFILE['name']} не chat-scope — "
+                 "чтение чужого чата по адресу запрещено")
+    if topic is None and address is None:
         if _PROFILE.get("chat_scope"):
             # chat-scope (portal): чтение ВСЕГО чата — легальный режим
             # профиля, а не group-wide read (для обычных профилей запрещён).
@@ -81,7 +93,9 @@ async def main():
     chat_scope = _PROFILE.get("chat_scope")
     last_file = (os.path.join(STATE_DIR, "last_id_chat") if topic is None
                  else os.path.join(STATE_DIR, f"last_id_{topic}"))
-    if since is None and os.path.exists(last_file):
+    if address and "--since-id" not in argv:
+        since = None  # у произвольного адреса своего маркера нет — читаем с начала
+    if since is None and not address and os.path.exists(last_file):
         with open(last_file) as f:
             since = int((f.read().strip() or "0"))
 
@@ -102,9 +116,11 @@ async def main():
     except Exception:  # noqa: BLE001
         tg_broker_client = None
         broker_up = False
-    scope_txt = "chat" if chat_scope else f"topic={topic}"
+    scope_txt = ("address" if address else "chat") if chat_scope else f"topic={topic}"
     if broker_up:
-        target = topic if topic is not None else "chat"
+        target = address if address else (topic if topic is not None else "chat")
+        if address:
+            save = False  # маркеров для произвольных адресов не ведём
         if topic is not None:
             tp = tg_broker_client.call("topics", profile=_PROFILE["name"])
             if not tp.get("ok"):

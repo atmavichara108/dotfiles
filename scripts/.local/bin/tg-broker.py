@@ -17,6 +17,9 @@
   {"op":"whoami"}
   {"op":"topics","profile":"portal"}
   {"op":"read","profile":"serp","target":186,"limit":20,"min_id":0}
+  {"op":"read","profile":"portal","target":"t.me/+<hash>","limit":20}
+  {"op":"resolve","address":"t.me/+<hash>"}   # адрес → id (проверка членства)
+  {"op":"dialogs","limit":200}                # id + название диалогов профиля
   {"op":"send","profile":"ssa","target":33,"text":"..."}
   {"op":"watch","profile":"ssa","target":33}   — поток событий, соединение живёт
 """
