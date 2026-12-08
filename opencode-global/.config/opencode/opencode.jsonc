@@ -16,6 +16,9 @@
   "compaction": { "buffer": "20%" },
   "agent": {},
   "agents": {},
+  // Ротатор v2 (rotator-router.ts) — автозагрузка каталогом ~/.config/opencode/plugins/
+  // (V2; так же грузятся tree-hygiene и др.). Строка plugins: с путём-файлом даёт
+  // WARN «configured plugin path must be a directory» — не нужна.
   "experimental": { "todo": true, "image_generate": true, "artifacts": true },
   "mcp": {
     "owner-gate": {
@@ -139,6 +142,11 @@
         "DeepSeek-V4.1-Flash": { "name": "DeepSeek V4.1 Flash (1M, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
         "DeepSeek-V4-Flash-Vision-Exp": { "name": "DeepSeek V4 Flash Vision (Exp)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true },
         "GLM-5.3-Flash": { "name": "GLM 5.3 Flash (256K)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
+        // 08.12: объявлены по прямому /v1/models провайдера (16 моделей) — модели живые,
+        // но не были заявлены и выпадали из пула владельца как «нет модели».
+        "Hy4-flash": { "name": "Hy4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
+        "Qwen4-35B-A3B": { "name": "Qwen4 35B A3B", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
+        "d3": { "name": "d3", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
         "Qwen3.8-27B": { "name": "Qwen 3.8 27B (Vision, 256K)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
       }
     },
@@ -198,6 +206,11 @@
         "DeepSeek-V4.1-Flash": { "name": "DeepSeek V4.1 Flash (1M, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
         "DeepSeek-V4-Flash-Vision-Exp": { "name": "DeepSeek V4 Flash Vision (Exp)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true },
         "GLM-5.3-Flash": { "name": "GLM 5.3 Flash (256K)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
+        // 08.12: объявлены по прямому /v1/models провайдера (16 моделей) — модели живые,
+        // но не были заявлены и выпадали из пула владельца как «нет модели».
+        "Hy4-flash": { "name": "Hy4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
+        "Qwen4-35B-A3B": { "name": "Qwen4 35B A3B", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
+        "d3": { "name": "d3", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
         "Qwen3.8-27B": { "name": "Qwen 3.8 27B (Vision, 256K)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
       }
     },
