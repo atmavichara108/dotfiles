@@ -46,6 +46,7 @@ TASKS_DIR = REPO_ROOT / "tools" / "bench" / "tasks"
 RESULTS_DIR = Path(os.path.expanduser("~/.local/state/opencode/bench"))
 
 _CATALOG = None
+CAPS_CACHE = Path(os.path.expanduser("~/.local/state/opencode/bench/caps-cache.json"))
 
 
 def load_catalog(force=False):
@@ -83,7 +84,25 @@ def load_catalog(force=False):
         print(f"[catalog] /api/model: {e}", file=sys.stderr)
     decl = providers.declared_models()
     ids |= set(decl)
-    _CATALOG = {mid: (api_caps.get(mid) or decl.get(mid) or {}) for mid in ids}
+    cached = {}
+    try:
+        with open(CAPS_CACHE, encoding="utf-8") as f:
+            cached = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        pass
+    _CATALOG = {
+        mid: (api_caps.get(mid) or decl.get(mid) or cached.get(mid) or {})
+        for mid in ids
+    }
+    # capabilities, добытые хоть раз, не теряются между прогонами: пустой ответ
+    # каталога иначе превращал «не умеет картинки» в провал задачи
+    merged = {**cached, **{k: v for k, v in _CATALOG.items() if v}}
+    try:
+        CAPS_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        with open(CAPS_CACHE, "w", encoding="utf-8") as f:
+            json.dump(merged, f, ensure_ascii=False)
+    except OSError:
+        pass
     return _CATALOG
 
 

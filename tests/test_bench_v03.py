@@ -168,3 +168,21 @@ def test_reasoning_tolerates_typo_and_latin_lookalike(mc):
     mc["text"] = "Данных недостатчно."   # опечатка
     assert g.run({"tasks": [{"question": "сколько?", "expected_answer": "",
                              "trap_type": "missing_info"}]}, "m")["ok"]
+
+
+def test_tool_gate_scalar_result_alias(mc):
+    """{prev_result.value} для скалярного результата отдаёт скаляр, не None."""
+    g = _load("tool_alias", os.path.join(BIN, "gates", "tool_gate.py"))
+    mc["text"] = ('{"calls": [{"tool": "get_value", "args": {"key": "x"}},'
+                  ' {"tool": "add_numbers", "args": {"a": "{prev_result.value}", "b": 8}}]}')
+    task = {"steps": [
+        {"tool": "get_value", "schema": {"type": "object",
+                                          "properties": {"key": {"type": "string"}},
+                                          "required": ["key"]}, "expected_output": 42},
+        {"tool": "add_numbers", "schema": {"type": "object",
+                                            "properties": {"a": {"type": "integer"},
+                                                           "b": {"type": "integer"}},
+                                            "required": ["a", "b"]},
+         "expected_output": 50}]}
+    r = g.run(task, "m")
+    assert r["ok"] is True, r.get("error")

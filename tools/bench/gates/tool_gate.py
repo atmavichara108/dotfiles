@@ -162,8 +162,19 @@ def run(task, model_id, caps=None):
             "error_kind": None, "output": str(prev)}
 
 
+_SCALAR_ROLES = {"result", "value", "data"}
+
+
 def _lookup(prev, path):
-    """Достать значение по пути 'a.b.c' из prev (dict/list)."""
+    """Достать значение по пути 'a.b.c' из prev.
+
+    Скалярный результат не имеет полей, но модели естественно пишут
+    `{prev_result.result}` / `{prev_result.value}` (по описанию инструмента) —
+    такие «роли» отдают сам скаляр, а не None.
+    """
+    if not isinstance(prev, (dict, list)) and all(
+            part in _SCALAR_ROLES for part in path.split(".")):
+        return prev
     cur = prev
     for part in path.split("."):
         if isinstance(cur, dict):
