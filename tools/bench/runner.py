@@ -40,6 +40,7 @@ from tools.bench.gates import (  # noqa: E402
 from tools.bench.fidelity import fidelity_check, run_fixtures  # noqa: E402
 from tools.bench.report import ReportWriter  # noqa: E402
 from tools.bench.cost_guard import CostGuard  # noqa: E402
+from tools.bench import providers  # noqa: E402
 
 TASKS_DIR = REPO_ROOT / "tools" / "bench" / "tasks"
 RESULTS_DIR = Path(os.path.expanduser("~/.local/state/opencode/bench"))
@@ -325,19 +326,22 @@ def main():
     if args.command == "plan":
         models = _pool_models(args.pool)
         catalog = load_catalog()
-        present, absent = [], []
+        counts, rows = {}, []
         for entry in models:
             model_id = entry if isinstance(entry, str) else f"{entry['provider']}/{entry['model']}"
-            prio = "" if isinstance(entry, str) else entry.get("priority", 0)
-            (present if model_id in catalog else absent).append((prio, model_id))
-            if model_id not in catalog:
-                reporter.write_result({
-                    "model_id": model_id, "status": "ABSENT",
-                    "reason": "модели нет в живом каталоге OpenCode (внешний критерий)",
-                })
-        print(f"present: {len(present)} | absent: {len(absent)}")
-        for prio, m in sorted(absent, key=lambda x: -(x[0] or 0)):
-            print(f"  ABSENT p={prio or 0:<3} {m}")
+            prio = 0 if isinstance(entry, str) else entry.get("priority", 0)
+            status, source, _prov = providers.availability(model_id, model_id in catalog)
+            counts[status] = counts.get(status, 0) + 1
+            rows.append((status, prio, model_id, source))
+            if status != "RUNNABLE":
+                reporter.write_result({"model_id": model_id, "status": status,
+                                       "reason": source})
+        order = ["RUNNABLE", "NOT_DECLARED", "GONE", "ABSENT", "UNVERIFIED"]
+        print(" | ".join(f"{k}: {counts.get(k, 0)}" for k in order))
+        for status, prio, model_id, source in sorted(
+                rows, key=lambda r: (order.index(r[0]), -(r[1] or 0))):
+            if status != "RUNNABLE":
+                print(f"  {status:<12} p={prio or 0:<3} {model_id} — {source}")
         return 0
 
     parser.print_help()
