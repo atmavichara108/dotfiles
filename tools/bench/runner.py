@@ -49,23 +49,39 @@ _CATALOG = None
 
 
 def load_catalog(force=False):
-    """Живой каталог OpenCode: {provider/model: capabilities}. Кэш в памяти."""
+    """Каталог доступных моделей: {provider/model: capabilities}.
+
+    Источники (канон двух источников):
+    - `opencode models` — что CLI реально отдаёт (читает конфиг заново, поэтому
+      видит и только что объявленные модели; фоновый `/api/model` может быть
+      устаревшим);
+    - `/api/model` — для capabilities (input/tools);
+    - конфиг провайдеров — capabilities для моделей, которых ещё нет в фоне.
+    """
     global _CATALOG
     if _CATALOG is not None and not force:
         return _CATALOG
+    ids, api_caps = set(), {}
     try:
-        out = subprocess.run(
-            ["opencode", "api", "get", "/api/model"],
-            capture_output=True, text=True, timeout=60,
-        )
-        data = json.loads(out.stdout)
-        _CATALOG = {
-            f"{m.get('providerID')}/{m.get('id')}": (m.get("capabilities") or {})
-            for m in data.get("data", [])
-        }
+        # --standalone: приватный сервер читает конфиг заново, поэтому видит
+        # только что объявленные модели (фоновый сервер отдаёт устаревший список)
+        out = subprocess.run(["opencode", "--standalone", "models"],
+                             capture_output=True, text=True, timeout=120)
+        ids |= {ln.strip() for ln in out.stdout.splitlines() if "/" in ln}
     except Exception as e:  # noqa: BLE001
-        print(f"[catalog] не удалось прочитать каталог: {e}", file=sys.stderr)
-        _CATALOG = {}
+        print(f"[catalog] opencode models: {e}", file=sys.stderr)
+    try:
+        out = subprocess.run(["opencode", "api", "get", "/api/model"],
+                             capture_output=True, text=True, timeout=60)
+        for m in json.loads(out.stdout).get("data", []):
+            mid = f"{m.get('providerID')}/{m.get('id')}"
+            ids.add(mid)
+            api_caps[mid] = m.get("capabilities") or {}
+    except Exception as e:  # noqa: BLE001
+        print(f"[catalog] /api/model: {e}", file=sys.stderr)
+    decl = providers.declared_models()
+    ids |= set(decl)
+    _CATALOG = {mid: (api_caps.get(mid) or decl.get(mid) or {}) for mid in ids}
     return _CATALOG
 
 
