@@ -62,6 +62,7 @@ class ReportWriter:
             "error_rate": result.get("error_rate", 0.0),
             "strict_pass": result.get("strict_pass", False),
             "faithfulness": result.get("faithfulness"),
+            "isolation": (result.get("faithfulness") or {}).get("isolation"),
             "total_cost": result.get("total_cost", 0.0),
             "budget_exceeded": result.get("budget_exceeded", False),
             "category_results": result.get("category_results", []),
