@@ -29,6 +29,9 @@ GOAL = os.path.join(HOME, "dotfiles/tools/goal/goal.py")
 GLOBAL_CMD = os.path.join(HOME, ".config/opencode/command/loop.md")
 GLOBAL_AGENTS = os.path.join(HOME, ".config/opencode/AGENTS.md")
 GOALS_DIR = os.path.join(HOME, ".local/state/opencode/goals")
+# Агрегат Р-039 живёт рядом с каталогом целей, а не внутри него: без него
+# проверка давала бы ложную гарантию «покрыты все цели» (УАС, 08.12).
+GOALS_AGGREGATE = os.path.join(HOME, ".local/state/opencode/goal.json")
 DOTFILES_CMD = os.path.join(HOME, "dotfiles/.opencode/command/loop.md")
 PROJECTS = os.path.join(HOME, "Projects")
 MARKERS = ("LOOP-DONE", "LOOP-BLOCKED", "LOOP-BUDGET", "LOOP-NO-GOAL")
@@ -222,21 +225,7 @@ def check_layers():
         if os.path.exists(p):
             classify(p, f"проект {name}")
     # практика целей: закрытый пункт без evidence = дефект исполнения
-    violations = []
-    checked = 0
-    if os.path.isdir(GOALS_DIR):
-        for name in sorted(os.listdir(GOALS_DIR)):
-            if not name.endswith(".json") or name.endswith(".lock"):
-                continue
-            try:
-                g = json.load(open(os.path.join(GOALS_DIR, name), encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                violations.append(f"{name}: повреждён")
-                continue
-            checked += 1
-            for it in (g.get("items") or []):
-                if it.get("status") == "done" and not str(it.get("evidence") or "").strip():
-                    violations.append(f"{name}:{it.get('id')}")
+    checked, violations = scan_practice(goal_files(GOALS_DIR, GOALS_AGGREGATE))
     add(not violations, "практика: закрытые пункты с evidence",
         f"целей {checked}, нарушений 0" if not violations
         else f"без evidence: {', '.join(violations[:5])}")
@@ -256,6 +245,36 @@ def check_layers():
     else:
         add(False, "канон Р-Д-090", "нет общего AGENTS.md")
         add(False, "канон Р-Д-091", "нет общего AGENTS.md")
+
+
+def goal_files(directory, aggregate=None):
+    """Файлы целей: каталог goals/*.json плюс агрегат Р-039 (он вне каталога)."""
+    files = []
+    if os.path.isdir(directory):
+        files = [os.path.join(directory, n) for n in sorted(os.listdir(directory))
+                 if n.endswith(".json") and not n.endswith(".lock")]
+    if aggregate:
+        files.append(aggregate)
+    return files
+
+
+def scan_practice(files):
+    """(сколько целей проверено, список «файл:пункт» без evidence)."""
+    checked, violations = 0, []
+    for path in files:
+        name = os.path.basename(path)
+        try:
+            data = json.load(open(path, encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        except (OSError, json.JSONDecodeError):
+            violations.append(f"{name}: повреждён")
+            continue
+        checked += 1
+        for item in (data.get("items") or []):
+            if item.get("status") == "done" and not str(item.get("evidence") or "").strip():
+                violations.append(f"{name}:{item.get('id')}")
+    return checked, violations
 
 
 def main():
