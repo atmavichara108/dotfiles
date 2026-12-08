@@ -21,12 +21,51 @@
 Принцип: цель — объект, агрегат — производное. Каждый пишет ТОЛЬКО свой вклад
 (участник + сайдкар сессии), общий файл цели не перезаписывается целиком.
 """
-import argparse, json, os, sys
+import argparse, fcntl, json, os, sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 GOAL_FILE = os.path.expanduser("~/.local/state/opencode/goal.json")
 GOALS_DIR = os.path.expanduser("~/.local/state/opencode/goals")  # сайдкары Р-042
 os.makedirs(GOALS_DIR, exist_ok=True)
+
+
+def _atomic_write(path, data):
+    """Запись через временный файл в том же каталоге + fsync + os.replace:
+    падение посреди записи не рвёт цель (WP-1 мандата loop-goal-merge, 08.12)."""
+    d = os.path.dirname(path) or "."
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, f".{os.path.basename(path)}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+@contextmanager
+def _goal_lock(path):
+    """Эксклюзивная блокировка на чтение-изменение-запись: две сессии в общей
+    цели не затирают пункты друг друга (WP-1). Никаких ожиданий дольше 10 с."""
+    lock_path = path + ".lock"
+    os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
 
 SHARED_DIR = GOALS_DIR
@@ -49,11 +88,7 @@ def shared_load(slug):
 
 def shared_save(g):
     p = shared_path(g["slug"])
-    tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(g, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    os.replace(tmp, p)
+    _atomic_write(p, g)
     return p
 
 
@@ -198,9 +233,7 @@ def save_sidecar(g, session_id):
             }]
         except Exception:
             pass
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+    _atomic_write(p, data)
     return p
 
 
@@ -225,9 +258,188 @@ def load(session_id=None):
 def save(g, session_id=None):
     g["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     p = goal_path(session_id)
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(g, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+    _atomic_write(p, g)
+
+
+ITEM_STATUSES = ("todo", "doing", "done", "blocked")
+ITEM_MARKS = {"todo": "[ ]", "doing": "[>]", "done": "[x]", "blocked": "[!]"}
+
+
+def _ensure_items(g):
+    items = g.get("items")
+    if not isinstance(items, list):
+        items = []
+        g["items"] = items
+    return items
+
+
+def _find_item(g, iid):
+    for it in _ensure_items(g):
+        if it.get("id") == iid:
+            return it
+    return None
+
+
+def _progress_line(items):
+    total = len(items)
+    done = sum(1 for it in items if it.get("status") == "done")
+    doing = sum(1 for it in items if it.get("status") == "doing")
+    blocked = sum(1 for it in items if it.get("status") == "blocked")
+    todo = sum(1 for it in items if it.get("status") == "todo")
+    return (f"{done}/{total} done · doing {doing} · blocked {blocked} · "
+            f"todo {todo}")
+
+
+def _mutate(a, fn):
+    """Чтение-изменение-запись цели под файловой блокировкой, атомарно.
+    fn(g) возвращает False — запись не производится (ошибка в fn)."""
+    session = getattr(a, "session", "") or ""
+    path = goal_path(session)
+    if not os.path.exists(path):
+        print("NO-GOAL: активной цели нет — сначала /goal или goal set")
+        sys.exit(3)
+    with _goal_lock(path):
+        g = load(session)
+        if not g:
+            print("NO-GOAL: файл цели не читается")
+            sys.exit(3)
+        rc = fn(g)
+        if rc is not False:
+            save(g, session)
+    return rc
+
+
+def cmd_item_add(a):
+    def fn(g):
+        items = _ensure_items(g)
+        used = {it.get("id") for it in items}
+        n = 1
+        while f"i{n}" in used:
+            n += 1
+        item = {"id": f"i{n}", "text": a.text, "status": "todo",
+                "owner": a.session or "", "evidence": "", "reason": "",
+                "created_at": _now_s(), "updated_at": _now_s()}
+        items.append(item)
+        print(f"ITEM {item['id']} → todo: {a.text}")
+    return _mutate(a, fn)
+
+
+def _item_transition(a, target, field, value):
+    def fn(g):
+        it = _find_item(g, a.item_id)
+        if it is None:
+            print(f"НЕТ ПУНКТА {a.item_id} — список: goal item ls")
+            return False
+        if it.get("status") == "done" and target != "done":
+            print(f"ПУНКТ {a.item_id} уже done — переход в {target} не делаю")
+            return False
+        it["status"] = target
+        it["owner"] = a.session or it.get("owner", "")
+        it["updated_at"] = _now_s()
+        if field and value:
+            it[field] = value
+        extra = f" — {value}" if value else ""
+        print(f"ITEM {it['id']} → {target}: {it.get('text')}{extra}")
+    return _mutate(a, fn)
+
+
+def cmd_item_start(a):
+    return _item_transition(a, "doing", "", "")
+
+
+def cmd_item_done(a):
+    return _item_transition(a, "done", "evidence", a.evidence)
+
+
+def cmd_item_block(a):
+    return _item_transition(a, "blocked", "reason", a.reason)
+
+
+def cmd_item_ls(a):
+    g = load(getattr(a, "session", "") or "")
+    if not g:
+        print("NO-GOAL: активной цели нет")
+        sys.exit(3)
+    items = _ensure_items(g)
+    if not items:
+        print("Пунктов нет — goal item add \"текст\"")
+        return
+    print(f"Цель: {str(g.get('objective', ''))[:80]}")
+    for it in items:
+        line = f"  {ITEM_MARKS.get(it.get('status'), '[?]')} {it.get('id')} {it.get('text')}"
+        if it.get("evidence"):
+            line += f"  evidence: {str(it['evidence'])[:70]}"
+        if it.get("reason"):
+            line += f"  причина: {str(it['reason'])[:70]}"
+        print(line)
+    print(f"  прогресс: {_progress_line(items)}")
+
+
+def cmd_next(a):
+    """Очередь исполнителя: сначала недоделанный doing (возобновление), потом
+    первый todo. Коды: 0 — есть пункт или все закрыты; 3 — цели нет."""
+    g = load(getattr(a, "session", "") or "")
+    if not g:
+        print("NO-GOAL")
+        sys.exit(3)
+    items = _ensure_items(g)
+    doing = [it for it in items if it.get("status") == "doing"]
+    todo = [it for it in items if it.get("status") == "todo"]
+    blocked = [it for it in items if it.get("status") == "blocked"]
+    if doing:
+        it = doing[0]
+        print(f"NEXT {it['id']} {it.get('text')}")
+        print(f"  (возобновление незавершённого, owner {it.get('owner') or '—'})")
+        return
+    if todo:
+        it = todo[0]
+        print(f"NEXT {it['id']} {it.get('text')}")
+        return
+    print("NO-OPEN-ITEMS")
+    print(f"  прогресс: {_progress_line(items)}")
+    for it in blocked:
+        print(f"  blocked {it['id']}: {it.get('text')} — {it.get('reason') or 'без причины'}")
+
+
+def cmd_progress(a):
+    g = load(getattr(a, "session", "") or "")
+    if not g:
+        print("NO-GOAL")
+        sys.exit(3)
+    print(_progress_line(_ensure_items(g)))
+
+
+def cmd_marker(a):
+    """Детерминированный финал цикла: печатает маркер по состоянию пунктов.
+    Финал не зависит от того, что агент помнит — только от файла на диске."""
+    g = load(getattr(a, "session", "") or "")
+    if not g:
+        print("LOOP-NO-GOAL")
+        sys.exit(3)
+    items = _ensure_items(g)
+    total = len(items)
+    if total == 0:
+        print("LOOP-NO-GOAL")
+        print("  у цели нет пунктов — goal item add \"текст\"")
+        return
+    done = [it for it in items if it.get("status") == "done"]
+    doing = [it for it in items if it.get("status") == "doing"]
+    todo = [it for it in items if it.get("status") == "todo"]
+    blocked = [it for it in items if it.get("status") == "blocked"]
+    if len(done) == total:
+        print("LOOP-DONE")
+        print(f"  прогресс: {_progress_line(items)}")
+        return
+    if doing or todo:
+        nxt = (doing or todo)[0]
+        print("LOOP-BUDGET")
+        print(f"  следующий: {nxt['id']} {nxt.get('text')}")
+        print(f"  прогресс: {_progress_line(items)}")
+        return
+    print("LOOP-BLOCKED")
+    print(f"  прогресс: {_progress_line(items)}")
+    for it in blocked:
+        print(f"  blocked {it['id']}: {it.get('text')} — {it.get('reason') or 'без причины'}")
 
 
 def cmd_set(a):
@@ -434,6 +646,48 @@ def main():
     c = sub.add_parser("clear", help="Удалить цель")
     c.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""), help="id сессии")
     c.set_defaults(func=cmd_clear)
+
+    # ── Пункты работ в цели (WP-1 мандата loop-goal-merge, 08.12) ──────
+    it = sub.add_parser("item", help="Пункты работ в цели")
+    itsub = it.add_subparsers(dest="item_cmd", required=True)
+
+    ia = itsub.add_parser("add", help="Добавить пункт (todo)")
+    ia.add_argument("text")
+    ia.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
+    ia.set_defaults(func=cmd_item_add)
+
+    ist = itsub.add_parser("start", help="Взять пункт в работу (doing — точка возобновления)")
+    ist.add_argument("item_id")
+    ist.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
+    ist.set_defaults(func=cmd_item_start)
+
+    idn = itsub.add_parser("done", help="Закрыть пункт с evidence")
+    idn.add_argument("item_id")
+    idn.add_argument("--evidence", default="")
+    idn.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
+    idn.set_defaults(func=cmd_item_done)
+
+    ib = itsub.add_parser("block", help="Заблокировать пункт с причиной")
+    ib.add_argument("item_id")
+    ib.add_argument("--reason", default="")
+    ib.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
+    ib.set_defaults(func=cmd_item_block)
+
+    ils = itsub.add_parser("ls", help="Список пунктов со статусами")
+    ils.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
+    ils.set_defaults(func=cmd_item_ls)
+
+    nx = sub.add_parser("next", help="Следующий пункт для исполнения (очередь цикла)")
+    nx.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
+    nx.set_defaults(func=cmd_next)
+
+    prg = sub.add_parser("progress", help="Прогресс по пунктам")
+    prg.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
+    prg.set_defaults(func=cmd_progress)
+
+    mrk = sub.add_parser("marker", help="Маркер финала цикла: LOOP-DONE|BLOCKED|BUDGET|NO-GOAL")
+    mrk.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
+    mrk.set_defaults(func=cmd_marker)
 
     a = ap.parse_args()
     a.func(a)
