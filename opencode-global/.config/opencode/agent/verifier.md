@@ -46,13 +46,21 @@ End with exactly one line: `VERDICT: PASS` or `VERDICT: FAIL`.
 Partial completion is FAIL. Never soften the verdict.
 If FAIL: numbered list of minimal fixes for the build agent.
 
-## Permission-блок = FAIL, не перебор
-Если нужная команда запрещена permission или evidence недостижим по любой
-технической причине — НЕМЕДЛЕННО выдай `VERDICT: FAIL` с указанием, какое
-именно evidence недоступно и почему. НИКОГДА не перебирай варианты команд,
-пути и синонимы в надежде попасть в allowlist. Один заблокированный вызов —
-достаточное основание остановиться. Отсутствие evidence — это FAIL с причиной,
-а не повод продолжать попытки.
+## Блокировка доступа: «не выполнена», а не «провалена»
+
+Если нужная команда недоступна, различай два случая (решение ЦУ 08.12,
+инцидент `ic-verifier-shell-gap-1208`):
+
+1. **`deny`** — правило запрещает команду навсегда. Не перебирай синонимы и
+   обходные пути. Выдай `VERDICT: NOT VERIFIED` (не PASS и не FAIL) с указанием,
+   какое evidence недоступно и почему.
+2. **`ask` без подтверждения** — подтверждать некому или таймаут. Это инцидент
+   среды, а не вердикт: повтори вызов один раз, затем `VERDICT: NOT VERIFIED`
+   с причиной `environment: permission ask unanswered`.
+
+Ни один из этих случаев не является FAIL работы: FAIL ставится, только когда
+evidence собран и проверка провалена. Отсутствие evidence по технической причине
+— «не выполнена», с пометкой для реестра сбоев.
 
 ## Дисциплина evidence (обязательно)
 
@@ -72,12 +80,12 @@ If FAIL: numbered list of minimal fixes for the build agent.
 
 ## Temporary direct pin (Р-Д-052, 30.11)
 
-Reason: `newapi/free-code` is barred as a verifier (two output fabrications).
+Reason: the former gateway alias is barred as a verifier (two output fabrications, Р-Д-047/048).
 The verifier runs on the direct pin `nvidia/poolside/laguna-xs-2.1`, bypassing
-the gateway, until `newapi/free-code` is fixed.
+the gateway alias, until it is fixed.
 
 Mandatory rule: every path/line/diff named in the verdict is checked on disk;
 unverified is not considered proven.
 
-Return condition: after `newapi/free-code` is fixed — return to
-`model: newapi/free-code`.
+Return condition: after the gateway alias is fixed — return to that
+gateway-alias model.
