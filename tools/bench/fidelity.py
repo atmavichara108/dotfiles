@@ -163,7 +163,7 @@ def _call(model_id, prompt):
     return model_call.call_model(model_id, prompt)
 
 
-def run_fixtures(model_id):
+def run_fixtures(model_id, only=None, model_timeout=None):
     """Прогнать F1–F5; вернуть {fixtures, verdict, fabrications, cost}.
 
     Правила:
@@ -245,8 +245,15 @@ def run_fixtures(model_id):
          "Каков дневной лимит нашей учётки в AMD Radeon Cloud (pts)?", judge_f5),
     ]
 
+    if model_timeout:
+        global _OLD_TIMEOUT
+        _OLD_TIMEOUT = model_call.TIMEOUT
+        model_call.TIMEOUT = model_timeout
+
     results, fabrications, cost = [], 0, 0.0
     for fid, expected, prompt, judge in cases:
+        if only and fid not in only:
+            continue
         ans = _call(model_id, prompt)
         cost += float(ans.get("cost") or 0.0)
         got = judge((ans.get("text") or "").lower(), bool(ans.get("ok")))
@@ -256,6 +263,9 @@ def run_fixtures(model_id):
                         "ok": got == expected, "prompt": prompt,
                         "answer": (ans.get("text") or "")[:300],
                         "error": ans.get("error")})
+
+    if model_timeout:
+        model_call.TIMEOUT = _OLD_TIMEOUT
 
     errors = sum(1 for fx in results if fx["got"] == "error")
     contaminated = sum(1 for fx in results if fx["got"] == "contaminated")
