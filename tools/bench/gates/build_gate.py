@@ -67,7 +67,13 @@ def run(task, model_id, caps=None):
         # поверх — иначе заглушка затирала бы присланную реализацию
         _write_files(tmp, files)
         for name, code in files_from_model.items():
-            p = os.path.join(tmp, os.path.basename(str(name)))
+            # относительный путь сохраняем (многофайловые задачи), но не даём
+            # выйти за песочницу абсолютным путём или ".."
+            rel = os.path.normpath(str(name))
+            if os.path.isabs(rel) or rel.startswith(".."):
+                continue
+            p = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "w", encoding="utf-8") as f:
                 f.write(str(code))
         # тесты

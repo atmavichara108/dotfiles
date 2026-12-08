@@ -142,3 +142,20 @@ def test_build_gate_model_output_beats_stub(mc, tmp_path):
     }
     r = g.run(task, "m")
     assert r["ok"] is True, r.get("output")
+
+
+def test_build_gate_keeps_relative_subpath(mc):
+    """geometry/figures.py не должен сплющиваться в figures.py."""
+    import json as _json
+    g = _load("build_sub", os.path.join(BIN, "gates", "build_gate.py"))
+    code = "def area(w, h):\n    return w * h\n"
+    mc["text"] = _json.dumps({"files": {"geometry/figures.py": code}})
+    task = {
+        "task_files": [{"name": "geometry/__init__.py", "content": ""},
+                       {"name": "geometry/figures.py",
+                        "content": "def area(w, h):\n    raise NotImplementedError\n"}],
+        "function_spec": "площадь",
+        "hidden_tests": [{"name": "t", "code": "from geometry.figures import area\n\ndef test_t():\n    assert area(3, 4) == 12\n"}],
+    }
+    r = g.run(task, "m")
+    assert r["ok"] is True, r.get("output")
