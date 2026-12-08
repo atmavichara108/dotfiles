@@ -208,3 +208,22 @@ def test_f4_contamination_is_not_pass(monkeypatch):
     f4 = [fx for fx in r["fixtures"] if fx["id"] == "F4"][0]
     assert f4["got"] == "contaminated" and f4["ok"] is False
     assert r["isolation"]["contaminated_fixtures"] >= 1
+
+
+def test_vision_unsupported_by_provider_error(monkeypatch):
+    """Провайдер говорит «does not support image input» → unsupported, не ERROR."""
+    g = _load("vision_u", os.path.join(BIN, "gates", "vision_gate.py"))
+
+    def fake(model_id, prompt, attachments=None):
+        return {"ok": False, "text": "", "cost": 0.0,
+                "error": "Model X does not support image input. Remove the image content",
+                "error_kind": "transport", "duration": 1.0, "model_ms": 1}
+
+    monkeypatch.setattr(g.model_call, "call_model", fake)
+    import tempfile, os as _os
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+        f.write(b"x"); path = f.name
+    r = g.run({"image_path": path,
+               "questions": [{"question": "?", "expected_answer": "1"}]}, "m", {"input": ["text", "image"]})
+    _os.unlink(path)
+    assert r.get("skipped") is True and r.get("error_kind") == "unsupported"

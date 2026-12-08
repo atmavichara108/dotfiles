@@ -23,7 +23,8 @@ def run(task, model_id, caps=None):
     expected_facts = task.get("expected_facts", [])
 
     inputs = (caps or {}).get("input") or []
-    if caps is not None and "image" not in inputs:
+    # пустой caps = возможности неизвестны; «неизвестно» ≠ «не умеет»
+    if inputs and "image" not in inputs:
         return {"ok": False, "score": 0.0, "skipped": True,
                 "error": "модель не принимает изображения (capabilities.input)",
                 "error_kind": "unsupported", "output": "", "cost": 0.0}
@@ -47,6 +48,11 @@ def run(task, model_id, caps=None):
     res = model_call.call_model(model_id, prompt, attachments=[image])
     base = {"cost": res.get("cost", 1.0), "model_ms": res.get("model_ms")}
     if not res["ok"]:
+        err = (res.get("error") or "").lower()
+        if "does not support image" in err or "image input" in err:
+            return {**base, "ok": False, "score": 0.0, "skipped": True,
+                    "error": "провайдер не принимает изображения (ответ провайдера)",
+                    "error_kind": "unsupported", "output": res["error"][:200]}
         return {**base, "ok": False, "score": 0.0, "error": res["error"],
                 "error_kind": res.get("error_kind") or "transport", "output": ""}
 
