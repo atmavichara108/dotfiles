@@ -70,8 +70,7 @@ async def main():
     stray = [a for a in argv if a not in allowed]
     if stray:
         sys.exit(f"tg-read: неизвестные аргументы {stray} — отказ (см. --help)")
-    if address and topic is not None:
-        sys.exit("tg-read: --address и --topic вместе не имеют смысла — отказ")
+    # --address + --topic — законное сочетание: топик внутри указанной группы
     if address and not _PROFILE.get("chat_scope"):
         sys.exit(f"tg-read: профиль {_PROFILE['name']} не chat-scope — "
                  "чтение чужого чата по адресу запрещено")
@@ -85,7 +84,7 @@ async def main():
                      "(fail-closed, group-wide read отключён; см. --help)")
     # whitelist чтения профиля (dv: только свой кабинет) — отказ ДО сети
     read_scope = _PROFILE.get("read_topics")
-    if read_scope is not None and topic not in read_scope:
+    if read_scope is not None and not address and topic not in read_scope:
         tg_profile.journal_append({"action": "read-refused", "topic": topic,
                                    "reason": "outside-read-scope"})
         sys.exit(f"tg-read: профиль {_PROFILE['name']}: чтение только топиков "
@@ -122,16 +121,19 @@ async def main():
         if address:
             save = False  # маркеров для произвольных адресов не ведём
         if topic is not None:
-            tp = tg_broker_client.call("topics", profile=_PROFILE["name"])
+            tp = tg_broker_client.call("topics", profile=_PROFILE["name"],
+                                       **({"target": address} if address else {}))
             if not tp.get("ok"):
                 sys.exit(f"tg-read: брокер: {tp.get('error')}")
             known = set(tp.get("topics") or [])
             if topic not in known:
                 sys.exit(f"tg-read: топика {topic} нет в группе "
                          f"(есть: {sorted(known)}) — отказ")
-        res = tg_broker_client.call("read", profile=_PROFILE["name"],
-                                    target=target, limit=limit,
-                                    min_id=since or 0)
+        call_kwargs = {"profile": _PROFILE["name"], "target": target,
+                       "limit": limit, "min_id": since or 0}
+        if topic is not None:
+            call_kwargs["topic"] = topic
+        res = tg_broker_client.call("read", **call_kwargs)
         if not res.get("ok"):
             sys.exit(f"tg-read: брокер: {res.get('error')}")
         out = []
