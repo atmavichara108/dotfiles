@@ -511,8 +511,16 @@ def cmd_item_tier(a):
             sys.exit(2)
         it["tier"] = tier
         it["tier_source"] = src
+        # Атрибуция классификатора: при смене nano → локальный deepseek видно,
+        # какая модель дала класс (решение Ротатора 08.12).
+        cm = (getattr(a, "classifier_model", "") or "").strip()
+        if src == "classifier":
+            it["classifier_model"] = cm or CLASSIFIER
+        else:
+            it["classifier_model"] = ""
         it["updated_at"] = _now_s()
-        return f"ITEM {it['id']} → tier {tier} (записано, источник {src}): {it.get('text')}"
+        extra = f", классификатор {it['classifier_model']}" if it.get("classifier_model") else ""
+        return f"ITEM {it['id']} → tier {tier} (записано, источник {src}{extra}): {it.get('text')}"
     return _mutate(a, fn)
 
 
@@ -565,6 +573,8 @@ def cmd_item_ls(a):
             line += f"  причина: {str(it['reason'])[:70]}"
         if it.get("tier"):
             line += f"  [{it['tier']}]"
+        if it.get("classifier_model"):
+            line += f" (класс: {it['classifier_model'].split('/')[-1]})"
         if it.get("min_context"):
             line += f" min_ctx={it['min_context']}"
         if it.get("no_vision"):
@@ -966,6 +976,8 @@ def main():
     itier.add_argument("--tier", required=True, help=f"{', '.join(TIERS)}")
     itier.add_argument("--source", default="classifier",
                        choices=["explicit", "classifier", "fallback"])
+    itier.add_argument("--classifier-model", default="",
+                       help="какая модель дала класс (по умолчанию — классификатор Ротатора)")
     itier.add_argument("--slug", default="", help="общая цель (goal share)")
     itier.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     itier.set_defaults(func=cmd_item_tier)

@@ -150,6 +150,11 @@ def check_tool():
         add(rc == 0 and "источник classifier" in out, "класс от классификатора",
             "записан с источником" if rc == 0 else out[:60])
 
+        rc2, out2 = s("item", "ls")
+        add("classifier_model" in out2 or "класс:" in out2 or "nemotron-3-nano" in out2,
+            "атрибуция classifier_model",
+            "видно, кто дал класс" if "nemotron" in out2 or "класс:" in out2 else out2[:80])
+
         rc, out = s("item", "add", "большой контекст", "--tier", "reason",
                     "--context-heavy", "--min-context", "131072", "--no-vision")
         rc2, out2 = s("item", "ls")
