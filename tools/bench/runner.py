@@ -239,6 +239,15 @@ def run_model(model_id, tasks, k=3, cost_guard=None, with_faithfulness=True):
     }
 
 
+def _pool_models(path):
+    """Прочитать пул владельца (JSON с models) или простой список строк."""
+    if path.endswith(".json"):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data.get("models") or data.get("pool") or []
+    return _models_from_file(path)
+
+
 def _models_from_file(path):
     models = []
     with open(path, encoding="utf-8") as f:
@@ -270,6 +279,10 @@ def main():
     rep_parser.add_argument("--model", required=True)
 
     sub.add_parser("matrix", help="Собрать matrix.md из отчётов на диске")
+
+    plan_parser = sub.add_parser("plan", help="План прогона: present/ABSENT по пулу")
+    plan_parser.add_argument("--pool", required=True,
+                             help="pool.owner-choice JSON или файл со списком моделей")
 
     args = parser.parse_args()
     reporter = ReportWriter()
@@ -307,6 +320,24 @@ def main():
     if args.command == "matrix":
         p = reporter.write_matrix_from_disk()
         print(p)
+        return 0
+
+    if args.command == "plan":
+        models = _pool_models(args.pool)
+        catalog = load_catalog()
+        present, absent = [], []
+        for entry in models:
+            model_id = entry if isinstance(entry, str) else f"{entry['provider']}/{entry['model']}"
+            prio = "" if isinstance(entry, str) else entry.get("priority", 0)
+            (present if model_id in catalog else absent).append((prio, model_id))
+            if model_id not in catalog:
+                reporter.write_result({
+                    "model_id": model_id, "status": "ABSENT",
+                    "reason": "модели нет в живом каталоге OpenCode (внешний критерий)",
+                })
+        print(f"present: {len(present)} | absent: {len(absent)}")
+        for prio, m in sorted(absent, key=lambda x: -(x[0] or 0)):
+            print(f"  ABSENT p={prio or 0:<3} {m}")
         return 0
 
     parser.print_help()
