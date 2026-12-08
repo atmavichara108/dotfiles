@@ -137,6 +137,30 @@ def check_tool():
         if os.path.exists(foreign):
             os.unlink(foreign)
 
+        # требования к модели по решению Ротатора §16
+        rc, out = s("item", "add", "с tier", "--tier", "garbage")
+        add(rc == 2, "tier валидируется (rc=2)",
+            "неверный класс отклонён" if rc == 2 else f"ПРОБЛЕМА: rc={rc}")
+
+        s("item", "add", "пункт под модель", "--tier", "code")
+        rc, out = s("item", "start", "i3", "--model", "p/model-a")
+        add(rc == 0 and "model p/model-a" in out, "модель в работе",
+            "зафиксирована" if rc == 0 else out.strip()[:60])
+
+        rc, out = s("item", "start", "i3", "--model", "p/model-b")
+        add(rc == 8, "sticky: смена внутри doing (rc=8)",
+            "запрещена" if rc == 8 else f"ПРОБЛЕМА: rc={rc}")
+
+        rc, out = s("item", "start", "i3", "--model", "p/model-b", "--failover")
+        add(rc == 0 and "model-failover" in out, "аварийный failover",
+            "разрешён с записью" if rc == 0 else out.strip()[:60])
+
+        rc, out = s("model-fail", "--item", "i3", "--provider", "p",
+                    "--model", "p/model-a", "--class", "5xx",
+                    "--error-kind", "503")
+        add(rc == 0 and "MODEL-FAIL" in out, "событие model-fail",
+            "в сайдкар цели" if rc == 0 else out.strip()[:60])
+
         with open(path, "w", encoding="utf-8") as f:
             f.write('{"objective": "битый", ')
         rc, out = s("item", "ls")

@@ -291,6 +291,9 @@ def save(g, session_id=None):
 
 
 ITEM_STATUSES = ("todo", "doing", "done", "blocked")
+# Классы моделей — решение Ротатора 08.12 (спека rotator-v2 §16). Цикл передаёт
+# требование, модель выбирает Ротатор; сам цикл модель не подбирает.
+TIERS = ("code", "build", "reason", "fast", "vision", "general")
 ITEM_MARKS = {"todo": "[ ]", "doing": "[>]", "done": "[x]", "blocked": "[!]"}
 
 
@@ -388,6 +391,10 @@ def _mutate(a, fn):
 
 def cmd_item_add(a):
     def fn(g):
+        tier = (getattr(a, "tier", "") or "general").strip()
+        if tier not in TIERS:
+            print(f"НЕВЕРНЫЙ tier '{tier}': допустимо {', '.join(TIERS)}")
+            sys.exit(2)
         items = _ensure_items(g)
         used = {it.get("id") for it in items}
         n = 1
@@ -395,9 +402,15 @@ def cmd_item_add(a):
             n += 1
         item = {"id": f"i{n}", "text": a.text, "status": "todo",
                 "owner": a.session or "", "evidence": "", "reason": "",
+                "tier": tier,
+                "needs_tools": bool(getattr(a, "needs_tools", False)),
+                "context_heavy": bool(getattr(a, "context_heavy", False)),
+                "model": "", "model_history": [],
                 "created_at": _now_s(), "updated_at": _now_s()}
         items.append(item)
-        return f"ITEM {item['id']} → todo (записано): {a.text}"
+        flags = [tier] + (["tools"] if item["needs_tools"] else []) + \
+                (["ctx"] if item["context_heavy"] else [])
+        return f"ITEM {item['id']} → todo (записано): {a.text}  [{' '.join(flags)}]"
     return _mutate(a, fn)
 
 
@@ -419,10 +432,31 @@ def cmd_item_start(a):
             print(f"ЗАНЯТ: пункт {a.item_id} уже в работе у {owner} — отказ (rc=4)")
             print("  перехват осознанно: goal item start %s --force" % a.item_id)
             sys.exit(4)
+        # Смена модели внутри doing запрещена (решение Ротатора §16): модель
+        # sticky; исключение — аварийный failover, он виден в model_history.
+        model = (getattr(a, "model", "") or "").strip()
+        cur = it.get("model") or ""
+        failover = bool(getattr(a, "failover", False))
+        if cur and model and cur != model and not failover:
+            print(f"ЗАПРЕТ: пункт {a.item_id} в работе на {cur} — смена модели "
+                  f"внутри doing не допускается (rc=8)")
+            print("  аварийный отказ провайдера: item start %s --model %s --failover"
+                  % (a.item_id, model))
+            sys.exit(8)
+        if failover and cur and model and cur != model:
+            it.setdefault("model_history", []).append(
+                {"from": cur, "to": model, "at": _now_s(),
+                 "reason": "model-failover"})
+        if model:
+            it["model"] = model
         it["status"] = "doing"
         it["owner"] = me or owner
         it["updated_at"] = _now_s()
         extra = f" (перехват у {owner})" if status == "doing" and owner and owner != me else ""
+        if model:
+            extra += f" [model {model}]"
+        if failover and cur and model and cur != model:
+            extra += f" [model-failover с {cur}]"
         return f"ITEM {it['id']} → doing (записано): {it.get('text')}{extra}"
     return _mutate(a, fn)
 
@@ -472,6 +506,19 @@ def cmd_item_block(a):
     return _mutate(a, fn)
 
 
+def cmd_model_fail(a):
+    """Событие сбоя модели — в сайдкар цели, формат Ротатора (§16):
+    {ts, item_id, provider, model, class, error_kind}. Статус пункта НЕ меняется:
+    сбой провайдера — не провал работы (решение Ротатора)."""
+    def fn(g):
+        ev = {"ts": _now_s(), "item_id": getattr(a, "item", "") or "",
+              "provider": a.provider or "", "model": a.model or "",
+              "class": a.error_class or "", "error_kind": a.error_kind or ""}
+        g.setdefault("model_fails", []).append(ev)
+        return "MODEL-FAIL (записано): " + json.dumps(ev, ensure_ascii=False)
+    return _mutate(a, fn)
+
+
 def cmd_item_ls(a):
     g = _read_goal(a)
     if not g:
@@ -488,8 +535,22 @@ def cmd_item_ls(a):
             line += f"  evidence: {str(it['evidence'])[:70]}"
         if it.get("reason"):
             line += f"  причина: {str(it['reason'])[:70]}"
+        if it.get("tier"):
+            line += f"  [{it['tier']}]"
+        if it.get("model"):
+            line += f" model {it['model']}"
         print(line)
     print(f"  прогресс: {_progress_line(items)}")
+
+
+def _print_requirement(it):
+    """Требование пункта к модели — для Ротатора, а не выбор модели циклом."""
+    req = [f"tier={it.get('tier') or 'general'}"]
+    if it.get("needs_tools"):
+        req.append("needs_tools")
+    if it.get("context_heavy"):
+        req.append("context_heavy")
+    print(f"  требование к модели: {' '.join(req)}")
 
 
 def cmd_next(a):
@@ -507,10 +568,12 @@ def cmd_next(a):
         it = doing[0]
         print(f"NEXT {it['id']} {it.get('text')}")
         print(f"  (возобновление незавершённого, owner {it.get('owner') or '—'})")
+        _print_requirement(it)
         return
     if todo:
         it = todo[0]
         print(f"NEXT {it['id']} {it.get('text')}")
+        _print_requirement(it)
         return
     print("NO-OPEN-ITEMS")
     print(f"  прогресс: {_progress_line(items)}")
@@ -813,6 +876,10 @@ def main():
 
     ia = itsub.add_parser("add", help="Добавить пункт (todo)")
     ia.add_argument("text")
+    ia.add_argument("--tier", default="general",
+                    help=f"требование к модели: {', '.join(TIERS)} (решение Ротатора §16)")
+    ia.add_argument("--needs-tools", action="store_true", help="пункту нужны инструменты")
+    ia.add_argument("--context-heavy", action="store_true", help="пункту нужен большой контекст")
     ia.add_argument("--slug", default="", help="общая цель (goal share): пункты видны всем участникам")
     ia.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     ia.set_defaults(func=cmd_item_add)
@@ -821,6 +888,10 @@ def main():
     ist.add_argument("item_id")
     ist.add_argument("--force", action="store_true",
                      help="Перехватить пункт, уже взятый другой сессией (осознанно)")
+    ist.add_argument("--model", default="",
+                     help="Модель, на которой работаем (provider/model); внутри doing sticky")
+    ist.add_argument("--failover", action="store_true",
+                     help="Аварийный отказ провайдера: сменить модель внутри doing (пишется в model_history)")
     ist.add_argument("--slug", default="", help="общая цель (goal share)")
     ist.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     ist.set_defaults(func=cmd_item_start)
@@ -855,6 +926,18 @@ def main():
     prg.add_argument("--slug", default="", help="общая цель (goal share)")
     prg.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     prg.set_defaults(func=cmd_progress)
+
+    mf = sub.add_parser("model-fail",
+                        help="Записать сбой модели в сайдкар цели (формат Ротатора §16)")
+    mf.add_argument("--item", default="", help="id пункта")
+    mf.add_argument("--provider", default="")
+    mf.add_argument("--model", default="")
+    mf.add_argument("--class", dest="error_class", default="",
+                    help="класс сбоя провайдера (rate_limit|timeout|auth|5xx|other)")
+    mf.add_argument("--error-kind", default="", help="точный вид ошибки")
+    mf.add_argument("--slug", default="", help="общая цель (goal share)")
+    mf.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
+    mf.set_defaults(func=cmd_model_fail)
 
     mrk = sub.add_parser("marker", help="Маркер финала цикла: LOOP-DONE|BLOCKED|BUDGET|NO-GOAL")
     mrk.add_argument("--slug", default="", help="общая цель (goal share)")
