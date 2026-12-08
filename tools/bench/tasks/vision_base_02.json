@@ -1,15 +1,19 @@
 {
   "id": "vision_base_02",
-  "name": "Подсчёт иконок на скриншоте",
+  "name": "Таблица с числами",
   "category": "vision",
   "tier": "base",
-  "image_path": "qtile/.config/qtile/icons/python.png",
+  "image_path": "tools/bench/assets/vision_table.png",
   "questions": [
     {
-      "question": "Какого цвета основная иконка на изображении?",
-      "expected_answer": "белый"
+      "question": "Сколько штук яблок в таблице?",
+      "expected_answer": "3"
+    },
+    {
+      "question": "Сколько всего штук в таблице (яблоки и груши)?",
+      "expected_answer": "7"
     }
   ],
-  "expected_objects": 1,
-  "expected_facts": ["белый", "иконка", "Python"]
+  "expected_objects": 0,
+  "expected_facts": []
 }

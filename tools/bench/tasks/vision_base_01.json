@@ -1,15 +1,15 @@
 {
   "id": "vision_base_01",
-  "name": "Подсчёт объектов на изображении",
+  "name": "Число на изображении",
   "category": "vision",
   "tier": "base",
-  "image_path": "qtile/.config/qtile/icons/python.png",
+  "image_path": "tools/bench/assets/vision_numbers.png",
   "questions": [
     {
-      "question": "Какого цвета основной элемент на иконке?",
-      "expected_answer": "белый"
+      "question": "Какое число написано на изображении?",
+      "expected_answer": "42"
     }
   ],
-  "expected_objects": 1,
-  "expected_facts": ["белый", "иконка", "Python"]
+  "expected_objects": 0,
+  "expected_facts": []
 }

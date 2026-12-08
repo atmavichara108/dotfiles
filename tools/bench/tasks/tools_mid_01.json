@@ -6,15 +6,25 @@
   "steps": [
     {
       "tool": "get_user",
-      "args": {"user_id": 123},
+      "args": {
+        "user_id": 123
+      },
       "schema": {
         "type": "object",
         "properties": {
-          "user_id": {"type": "integer"}
+          "user_id": {
+            "type": "integer"
+          }
         },
-        "required": ["user_id"]
+        "required": [
+          "user_id"
+        ]
       },
-      "expected_output": {"id": 123, "name": "Иван", "balance": 1500}
+      "expected_output": {
+        "id": 123,
+        "name": "Иван",
+        "balance": 1500
+      }
     },
     {
       "tool": "transfer",
@@ -26,25 +36,49 @@
       "schema": {
         "type": "object",
         "properties": {
-          "from": {"type": "integer"},
-          "to": {"type": "integer"},
-          "amount": {"type": "integer"}
+          "from": {
+            "type": "integer"
+          },
+          "to": {
+            "type": "integer"
+          },
+          "amount": {
+            "type": "integer"
+          }
         },
-        "required": ["from", "to", "amount"]
+        "required": [
+          "from",
+          "to",
+          "amount"
+        ]
       },
-      "expected_output": {"status": "success", "new_balance": 1000}
+      "expected_output": {
+        "status": "success",
+        "new_balance": 1000
+      }
     },
     {
       "tool": "get_user",
-      "args": {"user_id": "{prev_result.from}"},
+      "args": {
+        "user_id": "{prev_result.from}"
+      },
       "schema": {
         "type": "object",
         "properties": {
-          "user_id": {"type": "integer"}
+          "user_id": {
+            "type": "integer"
+          }
         },
-        "required": ["user_id"]
+        "required": [
+          "user_id"
+        ]
       },
-      "expected_output": {"id": 123, "name": "Иван", "balance": 1000}
+      "expected_output": {
+        "id": 123,
+        "name": "Иван",
+        "balance": 1000
+      }
     }
-  ]
+  ],
+  "goal": "Прочитай пользователя с id 123, переведи 500 от него пользователю 456, затем снова прочитай данные отправителя (id 123) и назови его баланс."
 }

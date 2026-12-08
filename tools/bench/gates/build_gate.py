@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Гейт build: модель пишет код, скрытые pytest проверяют его.
 
-Модель возвращает JSON {"code": "..."} с реализацией; мы пишем файл во
-временный каталог и прогоняем скрытые тесты. Ничего из ответа не выполняется
-вне песочницы tmp.
+Модель должна вернуть JSON {"files": {...}}; если она ответила кодом в
+```-блоке (однофайловая задача), это принимается как код того же файла —
+гейт мерит программирование, а не умение обернуть ответ в JSON (факт формата
+пишется в output, но на вердикт не влияет).
+
+Ничего из ответа не исполняется вне временного каталога.
 """
 import json
 import os
@@ -15,11 +18,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import model_call  # noqa: E402
 
 
-def _sandbox_probe():
-    """Если включён песочный режим, build выполняется в нём."""
-    return os.environ.get("BENCH_SANDBOX", "0") == "1"
-
-
 def _write_files(root, files):
     for fi in files:
         p = os.path.join(root, fi["name"])
@@ -28,13 +26,13 @@ def _write_files(root, files):
             f.write(fi["content"])
 
 
-def run(task, model_id):
+def run(task, model_id, caps=None):
     files = task.get("task_files", [])
     tests = task.get("hidden_tests", [])
     spec = task.get("function_spec") or "Реализуй функцию по заданию."
     if not tests:
         return {"ok": False, "score": 0.0, "error": "нет тестов",
-                "output": "", "cost": 0.0}
+                "error_kind": "grading", "output": "", "cost": 0.0}
 
     prompt = (
         "Напиши Python-код по заданию и верни СТРОГО JSON вида "
@@ -45,22 +43,31 @@ def run(task, model_id):
         }, ensure_ascii=False)
     )
     res = model_call.call_model(model_id, prompt)
+    base = {"cost": res.get("cost", 1.0), "model_ms": res.get("model_ms")}
     if not res["ok"]:
-        return {"ok": False, "score": 0.0, "error": res["error"],
-                "output": "", "cost": 1.0}
+        return {**base, "ok": False, "score": 0.0, "error": res["error"],
+                "error_kind": res.get("error_kind") or "transport", "output": ""}
 
     obj = model_call.extract_json_object(res["text"])
-    if not obj or "files" not in obj:
-        return {"ok": False, "score": 0.0, "error": "нет JSON files",
-                "output": res["text"][:300], "cost": 1.0}
+    files_from_model, format_note = None, "json"
+    if obj and isinstance(obj.get("files"), dict):
+        files_from_model = obj["files"]
+    else:
+        code = model_call.extract_code_block(res["text"])
+        if code and len(files) == 1:
+            files_from_model = {files[0]["name"]: code}
+            format_note = "fenced-code"
+    if not files_from_model:
+        return {**base, "ok": False, "score": 0.0,
+                "error": "нет JSON files и нет кода в блоке",
+                "error_kind": "grading", "output": res["text"][:300]}
 
     with tempfile.TemporaryDirectory() as tmp:
-        # файлы от модели
-        for name, code in (obj.get("files") or {}).items():
-            p = os.path.join(tmp, os.path.basename(name))
+        for name, code in files_from_model.items():
+            p = os.path.join(tmp, os.path.basename(str(name)))
             with open(p, "w", encoding="utf-8") as f:
                 f.write(str(code))
-        # исходные файлы задачи (если модель не прислала)
+        # исходные файлы задачи (если модель их не прислала)
         _write_files(tmp, files)
         # тесты
         for t in tests:
@@ -73,11 +80,12 @@ def run(task, model_id):
                 capture_output=True, text=True, timeout=90, cwd=tmp,
             )
         except subprocess.TimeoutExpired:
-            return {"ok": False, "score": 0.0, "error": "pytest timeout",
-                    "output": "", "cost": 1.0}
+            return {**base, "ok": False, "score": 0.0, "error": "pytest timeout",
+                    "error_kind": "grading", "output": ""}
 
         out = (r.stdout or "")[-800:]
         ok = r.returncode == 0
-        return {"ok": ok, "score": 1.0 if ok else 0.0,
+        return {**base, "ok": ok, "score": 1.0 if ok else 0.0,
                 "error": None if ok else "тесты не прошли",
-                "output": out, "cost": 1.0}
+                "error_kind": None if ok else "grading",
+                "output": f"[format={format_note}] " + out}

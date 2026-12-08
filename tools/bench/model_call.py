@@ -2,10 +2,15 @@
 """Вызов модели через opencode run --format json.
 
 Единая точка для всех гейтов бенчмарка: отправляет промпт модели,
-возвращает текст ответа. Модель задаётся как provider/model.
+возвращает текст ответа, время модели, стоимость и вид ошибки.
 
-Кэш не используется: каждый вызов — живой прогон (детерминированность
-проверяется отдельно на уровне задач).
+Разделение, которое здесь принципиально (критерий Кафедры «ERROR ≠ score 0»):
+- `ok`      — модель ответила (не важно, верно ли);
+- `error`   — текст проблемы;
+- `error_kind`: None | "transport" (сеть/провайдер/таймаут/no-route) |
+  "unsupported" (модель не умеет вход такого типа).
+
+Кэш не используется: каждый вызов — живой прогон.
 """
 import json
 import os
@@ -13,7 +18,7 @@ import re
 import subprocess
 import time
 
-TIMEOUT = 120
+TIMEOUT = 180
 SANDBOX = os.path.expanduser("~/.local/state/opencode/bench/sandbox")
 
 
@@ -26,13 +31,11 @@ def _sandbox():
 
 
 def call_model(model_id, prompt, attachments=None):
-    """Вызвать модель и вернуть текст ответа.
+    """Вызвать модель.
 
-    model_id: "provider/model"
-    prompt: текст запроса
-    attachments: список путей к файлам (для vision)
-
-    Возвращает dict: {ok, text, error, duration, raw}
+    Возвращает dict:
+      ok, text, error, error_kind, duration (wall, с CLI),
+      model_ms (от первого до последнего события модели), cost, tokens, raw
     """
     start = time.time()
     cmd = [
@@ -56,24 +59,58 @@ def call_model(model_id, prompt, attachments=None):
             env={**os.environ, "ROTATOR_DISABLED": "1"},
         )
     except subprocess.TimeoutExpired:
-        return {"ok": False, "text": "", "error": "timeout",
-                "duration": time.time() - start, "raw": ""}
+        return _failure("timeout", "transport", time.time() - start)
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "text": "", "error": str(e),
-                "duration": time.time() - start, "raw": ""}
+        return _failure(str(e), "transport", time.time() - start)
 
     duration = time.time() - start
-    text = _extract_text(r.stdout)
-    if r.returncode != 0 and not text:
-        return {"ok": False, "text": "", "error": (r.stderr or "")[:400],
-                "duration": duration, "raw": r.stdout[:2000]}
-    return {"ok": True, "text": text, "error": None,
-            "duration": duration, "raw": r.stdout[:2000]}
+    parsed = _parse_events(r.stdout)
+    if parsed.get("first_ts"):
+        parsed["startup_ms"] = int(parsed["first_ts"] - start * 1000)
+
+    if parsed["error"]:
+        return {
+            "ok": False, "text": parsed["text"], "error": parsed["error"],
+            "error_kind": "transport", "duration": duration,
+            "model_ms": parsed["model_ms"], "startup_ms": parsed["startup_ms"],
+            "cost": parsed["cost"],
+            "tokens": parsed["tokens"], "raw": r.stdout[:2000],
+        }
+
+    if r.returncode != 0 and not parsed["text"]:
+        return {
+            "ok": False, "text": "", "error": (r.stderr or "")[:400],
+            "error_kind": "transport", "duration": duration,
+            "model_ms": parsed["model_ms"], "startup_ms": parsed["startup_ms"],
+            "cost": parsed["cost"],
+            "tokens": parsed["tokens"], "raw": r.stdout[:2000],
+        }
+
+    return {
+        "ok": True, "text": parsed["text"], "error": None, "error_kind": None,
+        "duration": duration, "model_ms": parsed["model_ms"],
+        "startup_ms": parsed["startup_ms"],
+        "cost": parsed["cost"], "tokens": parsed["tokens"],
+        "raw": r.stdout[:2000],
+    }
 
 
-def _extract_text(stdout):
-    """Извлечь текст ответа из JSON-потока opencode run --format json."""
-    texts = []
+def _failure(error, kind, duration):
+    return {"ok": False, "text": "", "error": error, "error_kind": kind,
+            "duration": duration, "model_ms": None, "startup_ms": None,
+            "cost": 0.0, "tokens": {}, "raw": ""}
+
+
+def _parse_events(stdout):
+    """Разобрать NDJSON-поток opencode run.
+
+    Достаёт: текст, ошибку провайдера, стоимость, токены и «время модели» —
+    окно от первого до последнего события (без запуска CLI и создания сессии,
+    иначе порог задержки в fast-гейте мерил бы node, а не модель).
+    """
+    texts, errors, first_ts, last_ts = [], [], None, None
+    cost, tokens = 0.0, {"input": 0, "output": 0, "reasoning": 0}
+
     for line in (stdout or "").splitlines():
         line = line.strip()
         if not line:
@@ -81,28 +118,65 @@ def _extract_text(stdout):
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
-            # не-JSON строка — считаем текстом
             texts.append(line)
             continue
-        # V2-события: {"type":"text","part":{"type":"text","text":"..."}}
-        part = ev.get("part") if isinstance(ev, dict) else None
+        if not isinstance(ev, dict):
+            continue
+
+        ts = ev.get("timestamp")
+        if isinstance(ts, (int, float)):
+            first_ts = ts if first_ts is None else min(first_ts, ts)
+            last_ts = ts if last_ts is None else max(last_ts, ts)
+
+        # Ошибка провайдера/маршрута: {"type":"error","error":{...}}
+        if ev.get("type") == "error":
+            err = ev.get("error") or {}
+            msg = err.get("message") if isinstance(err, dict) else str(err)
+            errors.append(str(msg or "provider error"))
+            continue
+
+        part = ev.get("part")
         if isinstance(part, dict):
             if part.get("type") == "text" and isinstance(part.get("text"), str):
                 texts.append(part["text"])
-            # reasoning/thinking не берём
-        # Ищем текстовые части ассистентского сообщения (другие форматы)
+            if part.get("type") == "step-finish":
+                c = part.get("cost")
+                if isinstance(c, (int, float)):
+                    cost += float(c)
+                t = part.get("tokens") or {}
+                for k in tokens:
+                    v = t.get(k)
+                    if isinstance(v, (int, float)):
+                        tokens[k] += int(v)
+
+        # Другие форматы событий (не V2)
         for key in ("text", "content", "message"):
-            v = ev.get(key) if isinstance(ev, dict) else None
+            v = ev.get(key)
             if isinstance(v, str) and v.strip():
                 texts.append(v)
             elif isinstance(v, list):
                 for item in v:
                     if isinstance(item, dict) and isinstance(item.get("text"), str):
                         texts.append(item["text"])
-    if texts:
-        return "\n".join(texts).strip()
-    # fallback: сырой stdout
-    return (stdout or "").strip()
+
+    model_ms = None
+    if first_ts is not None and last_ts is not None and last_ts >= first_ts:
+        model_ms = last_ts - first_ts
+
+    return {
+        "text": "\n".join(texts).strip(),
+        "error": "; ".join(errors) if errors else None,
+        "cost": round(cost, 8),
+        "tokens": tokens,
+        "model_ms": model_ms,
+        "first_ts": first_ts,
+        "startup_ms": None,
+    }
+
+
+def _extract_text(stdout):
+    """Совместимость: только текст из потока."""
+    return _parse_events(stdout)["text"]
 
 
 def extract_json_object(text):
@@ -116,3 +190,13 @@ def extract_json_object(text):
         return json.loads(m.group(0))
     except json.JSONDecodeError:
         return None
+
+
+def extract_code_block(text):
+    """Фолбэк для build: вытащить код из ```-блока, если модель не дала JSON."""
+    if not text:
+        return None
+    m = re.search(r"```(?:python|py)?\s*\n(.*?)```", text, re.S)
+    if m:
+        return m.group(1)
+    return None
