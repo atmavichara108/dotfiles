@@ -7,7 +7,8 @@
      гонка за пункт, маркеры финала, повреждённый файл);
   2) слои команд /loop — общий слой (~/.config/opencode), dotfiles и каждый проект
      с .opencode: старая версия (5 verify-циклов) или новая (пункты+маркеры);
-  3) каноны Р-Д-090 (внутри общей цели — файл, не письма) и Р-Д-091
+  3) практика: у закрытых пунктов живых целей есть evidence;
+  4) каноны Р-Д-090 (внутри общей цели — файл, не письма) и Р-Д-091
      (цель = чек-лист пунктов, маркеры финала) в AGENTS.md.
 
 Выход: 0 — всё в порядке; 1 — есть расхождения (печатается, что чинить).
@@ -27,6 +28,7 @@ HOME = os.path.expanduser("~")
 GOAL = os.path.join(HOME, "dotfiles/tools/goal/goal.py")
 GLOBAL_CMD = os.path.join(HOME, ".config/opencode/command/loop.md")
 GLOBAL_AGENTS = os.path.join(HOME, ".config/opencode/AGENTS.md")
+GOALS_DIR = os.path.join(HOME, ".local/state/opencode/goals")
 DOTFILES_CMD = os.path.join(HOME, "dotfiles/.opencode/command/loop.md")
 PROJECTS = os.path.join(HOME, "Projects")
 MARKERS = ("LOOP-DONE", "LOOP-BLOCKED", "LOOP-BUDGET", "LOOP-NO-GOAL")
@@ -197,6 +199,26 @@ def check_layers():
         p = os.path.join(PROJECTS, name, ".opencode/command/loop.md")
         if os.path.exists(p):
             classify(p, f"проект {name}")
+    # практика целей: закрытый пункт без evidence = дефект исполнения
+    violations = []
+    checked = 0
+    if os.path.isdir(GOALS_DIR):
+        for name in sorted(os.listdir(GOALS_DIR)):
+            if not name.endswith(".json") or name.endswith(".lock"):
+                continue
+            try:
+                g = json.load(open(os.path.join(GOALS_DIR, name), encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                violations.append(f"{name}: повреждён")
+                continue
+            checked += 1
+            for it in (g.get("items") or []):
+                if it.get("status") == "done" and not str(it.get("evidence") or "").strip():
+                    violations.append(f"{name}:{it.get('id')}")
+    add(not violations, "практика: закрытые пункты с evidence",
+        f"целей {checked}, нарушений 0" if not violations
+        else f"без evidence: {', '.join(violations[:5])}")
+
     # канон
     if os.path.exists(GLOBAL_AGENTS):
         text = open(GLOBAL_AGENTS, encoding="utf-8").read()
