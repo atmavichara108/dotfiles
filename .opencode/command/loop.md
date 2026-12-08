@@ -22,8 +22,12 @@ $ARGUMENTS
    `python3 ~/dotfiles/tools/goal/goal.py item ls [--slug <цель>]` → если пусто, создай по одному пункту
    на каждый критерий цели и покажи список. Работа без пунктов в `/loop` запрещена: иначе
    прогресс снова живёт только в контексте.
-   Пункт несёт требование к модели (решение Ротатора §16): `--tier code|build|reason|fast|vision|general`
-   (по умолчанию `general`), плюс `--needs-tools` и `--context-heavy`, если это правда о пункте.
+   Пункт несёт требование к модели (решение Ротатора §16): `--tier code|build|reason|fast|vision|general`,
+   плюс `--needs-tools` и `--context-heavy`, если это правда о пункте.
+   **`tier` сам не придумывай.** Если он не задан, `next` велит передать текст пункта
+   классификатору Ротатора (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, только класс,
+   не модель) и записать ответ: `goal.py item tier <id> --tier <класс> --source classifier`.
+   Классификатор не ответил (8 с) — `--source fallback` с классом по роли; молча «general» не ставить.
 
 ## Цикл
 

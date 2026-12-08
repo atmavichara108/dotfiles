@@ -140,6 +140,16 @@ def check_tool():
             os.unlink(foreign)
 
         # требования к модели по решению Ротатора §16
+        rc, out = s("item", "add", "без класса", "--tier", "")
+        rc2, out2 = s("next")
+        add("tier НЕ ЗАДАН" in out2 and "classifier" in out2,
+            "tier не задан → классификатор",
+            "next передаёт текст, не выбирает сам" if "tier НЕ ЗАДАН" in out2 else out2[:60])
+
+        rc, out = s("item", "tier", "i2", "--tier", "reason", "--source", "classifier")
+        add(rc == 0 and "источник classifier" in out, "класс от классификатора",
+            "записан с источником" if rc == 0 else out[:60])
+
         rc, out = s("item", "add", "с tier", "--tier", "garbage")
         add(rc == 2, "tier валидируется (rc=2)",
             "неверный класс отклонён" if rc == 2 else f"ПРОБЛЕМА: rc={rc}")

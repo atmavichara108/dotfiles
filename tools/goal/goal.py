@@ -391,8 +391,8 @@ def _mutate(a, fn):
 
 def cmd_item_add(a):
     def fn(g):
-        tier = (getattr(a, "tier", "") or "general").strip()
-        if tier not in TIERS:
+        tier = (getattr(a, "tier", "") or "").strip()
+        if tier and tier not in TIERS:
             print(f"НЕВЕРНЫЙ tier '{tier}': допустимо {', '.join(TIERS)}")
             sys.exit(2)
         items = _ensure_items(g)
@@ -403,12 +403,13 @@ def cmd_item_add(a):
         item = {"id": f"i{n}", "text": a.text, "status": "todo",
                 "owner": a.session or "", "evidence": "", "reason": "",
                 "tier": tier,
+                "tier_source": "explicit" if tier else "",
                 "needs_tools": bool(getattr(a, "needs_tools", False)),
                 "context_heavy": bool(getattr(a, "context_heavy", False)),
                 "model": "", "model_history": [],
                 "created_at": _now_s(), "updated_at": _now_s()}
         items.append(item)
-        flags = [tier] + (["tools"] if item["needs_tools"] else []) + \
+        flags = [tier or "tier:?"] + (["tools"] if item["needs_tools"] else []) + \
                 (["ctx"] if item["context_heavy"] else [])
         return f"ITEM {item['id']} → todo (записано): {a.text}  [{' '.join(flags)}]"
     return _mutate(a, fn)
@@ -488,6 +489,29 @@ def cmd_item_done(a):
     return _mutate(a, fn)
 
 
+def cmd_item_tier(a):
+    """Записать класс пункта, определённый классификатором Ротатора (§16).
+    Источник виден в записи: explicit | classifier | fallback."""
+    def fn(g):
+        it = _find_item(g, a.item_id)
+        if it is None:
+            print(f"НЕТ ПУНКТА {a.item_id} — список: goal item ls")
+            return False
+        tier = (a.tier or "").strip()
+        if tier not in TIERS:
+            print(f"НЕВЕРНЫЙ tier '{tier}': допустимо {', '.join(TIERS)}")
+            sys.exit(2)
+        src = (getattr(a, "source", "") or "classifier").strip()
+        if src not in ("explicit", "classifier", "fallback"):
+            print(f"НЕВЕРНЫЙ source '{src}': explicit|classifier|fallback")
+            sys.exit(2)
+        it["tier"] = tier
+        it["tier_source"] = src
+        it["updated_at"] = _now_s()
+        return f"ITEM {it['id']} → tier {tier} (записано, источник {src}): {it.get('text')}"
+    return _mutate(a, fn)
+
+
 def cmd_item_block(a):
     def fn(g):
         it = _find_item(g, a.item_id)
@@ -543,9 +567,19 @@ def cmd_item_ls(a):
     print(f"  прогресс: {_progress_line(items)}")
 
 
+CLASSIFIER = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+
+
 def _print_requirement(it):
-    """Требование пункта к модели — для Ротатора, а не выбор модели циклом."""
-    req = [f"tier={it.get('tier') or 'general'}"]
+    """Требование пункта к модели — для Ротатора, а не выбор модели циклом.
+    tier не задан → класс определяет служебный классификатор Ротатора (§16)."""
+    if not it.get("tier"):
+        print("  требование к модели: tier НЕ ЗАДАН")
+        print(f"  класс определяет классификатор Ротатора: {CLASSIFIER} (класс, не модель)")
+        print(f"  после ответа записать: goal.py item tier {it.get('id')} "
+              f"--tier <{'|'.join(TIERS)}> --source classifier")
+        return
+    req = [f"tier={it.get('tier')}"]
     if it.get("needs_tools"):
         req.append("needs_tools")
     if it.get("context_heavy"):
@@ -881,8 +915,9 @@ def main():
 
     ia = itsub.add_parser("add", help="Добавить пункт (todo)")
     ia.add_argument("text")
-    ia.add_argument("--tier", default="general",
-                    help=f"требование к модели: {', '.join(TIERS)} (решение Ротатора §16)")
+    ia.add_argument("--tier", default="",
+                    help=f"требование к модели: {', '.join(TIERS)}; не указан — класс "
+                         f"определяет классификатор Ротатора (§16)")
     ia.add_argument("--needs-tools", action="store_true", help="пункту нужны инструменты")
     ia.add_argument("--context-heavy", action="store_true", help="пункту нужен большой контекст")
     ia.add_argument("--slug", default="", help="общая цель (goal share): пункты видны всем участникам")
@@ -909,6 +944,15 @@ def main():
     idn.add_argument("--slug", default="", help="общая цель (goal share)")
     idn.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     idn.set_defaults(func=cmd_item_done)
+
+    itier = itsub.add_parser("tier", help="Записать класс пункта (ответ классификатора Ротатора)")
+    itier.add_argument("item_id")
+    itier.add_argument("--tier", required=True, help=f"{', '.join(TIERS)}")
+    itier.add_argument("--source", default="classifier",
+                       choices=["explicit", "classifier", "fallback"])
+    itier.add_argument("--slug", default="", help="общая цель (goal share)")
+    itier.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
+    itier.set_defaults(func=cmd_item_tier)
 
     ib = itsub.add_parser("block", help="Заблокировать пункт с причиной")
     ib.add_argument("item_id")
