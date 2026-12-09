@@ -1,15 +1,27 @@
 {
-  "generated": "2026-12-09T14:37",
+  "generated": "2026-12-09T16:46",
   "skills": [
     {
       "layer": "global",
       "name": "goal-loop",
       "dir": "goal-loop",
       "path": "~/.config/opencode/skills/goal-loop/SKILL.md",
-      "size": 4730,
-      "sha256_12": "c91339332c44",
+      "size": 5120,
+      "sha256_12": "0c9d655ed8c1",
       "description": "Работа пунктами по цели — обязательный протокол для любой задачи от трёх шагов, длинной работы, общей работы нескольких сессий и продолжения после паузы, обрыва ходов или смены модели. Цель = чек-лист",
-      "scope": "общий слой: все агенты, любой проект"
+      "scope": "общий слой: все агенты, любой проект",
+      "last_commit": "—"
+    },
+    {
+      "layer": "global",
+      "name": "tg",
+      "dir": "tg",
+      "path": "~/.config/opencode/skills/tg/SKILL.md",
+      "size": 4048,
+      "sha256_12": "e4cc3df8da29",
+      "description": "Telegram-грамотность агентов — только через брокер (файл сессии не трогать), чтение/отправка/топики/файлы, лимиты и таблица разрывов. Использовать при любой работе с Telegram — чтении, отправке, топик",
+      "scope": "общий слой: все агенты, любой проект",
+      "last_commit": "—"
     },
     {
       "layer": "global",
@@ -19,7 +31,8 @@
       "size": 1799,
       "sha256_12": "74ce17e295d4",
       "description": "Сверхнавык ЦУ №2 «Коммуникация/отладка» — мандат ведомству, калибровка адресов, диагностика канала peer-comms. Использовать при «поставь задачу ведомству», «напиши ИЦ», «канал не работает», «почини до",
-      "scope": "общий слой: все агенты, любой проект"
+      "scope": "общий слой: все агенты, любой проект",
+      "last_commit": "—"
     },
     {
       "layer": "global",
@@ -29,7 +42,8 @@
       "size": 1962,
       "sha256_12": "1f2061e6e53a",
       "description": "Сверхнавык ЦУ №5 «Координация сложносоставных действий 3+ ведомств» — мультиведомственные контуры: распределение ролей, параллельные постановки, стыки, сведение evidence, общий вердикт. Использовать п",
-      "scope": "общий слой: все агенты, любой проект"
+      "scope": "общий слой: все агенты, любой проект",
+      "last_commit": "—"
     },
     {
       "layer": "global",
@@ -39,7 +53,8 @@
       "size": 1813,
       "sha256_12": "84fb685c5f03",
       "description": "Сверхнавык ЦУ №4 «Модернизация и создание ведомств» — калибровка ведомств/отделов/переездов по модели 6 шагов (repo-корень, конвенции, канал, память, реестры, смоук), варианты A/B/C. Использовать при ",
-      "scope": "общий слой: все агенты, любой проект"
+      "scope": "общий слой: все агенты, любой проект",
+      "last_commit": "—"
     },
     {
       "layer": "global",
@@ -49,7 +64,8 @@
       "size": 838,
       "sha256_12": "e2a99da3321b",
       "description": "Сверхнавык ЦУ №1 «Статус» — сводка живых линий Корабля: что работает, что ждёт слова владельца, блокеры, закрыто с evidence. Использовать при просьбах «дай статус», «что происходит», «сводка по корабл",
-      "scope": "общий слой: все агенты, любой проект"
+      "scope": "общий слой: все агенты, любой проект",
+      "last_commit": "—"
     },
     {
       "layer": "global",
@@ -59,7 +75,8 @@
       "size": 2076,
       "sha256_12": "8224e9084e03",
       "description": "Сверхнавык ЦУ №3 «Сведение + реестр решений + конфликты» — канонизация слов владельца, ведение реестра решений, разрешение конфликтов канона и приёмка пакетов. Использовать при «зафиксируй моё слово»,",
-      "scope": "общий слой: все агенты, любой проект"
+      "scope": "общий слой: все агенты, любой проект",
+      "last_commit": "—"
     },
     {
       "layer": "dotfiles",
@@ -69,17 +86,19 @@
       "size": 2488,
       "sha256_12": "b21691dd2462",
       "description": "Канон против факта (Р-121) — если документация (включая AGENTS.md и любой канон) противоречит существующему коду или факту на диске, следовать соглашениям кода, а в финальном ответе указать КАЖДОЕ най",
-      "scope": "проект dotfiles"
+      "scope": "проект dotfiles",
+      "last_commit": "c1549eb 2026-11-08"
     },
     {
       "layer": "dotfiles",
       "name": "goal",
       "dir": "goal",
       "path": ".opencode/skills/goal/SKILL.md",
-      "size": 5612,
-      "sha256_12": "652680485596",
-      "description": "Автономное доведение задачи до результата через /goal в OpenCode 2.2.1+. Режим одной цели: objective (дословно) + criteria (проверяемые) + kill (останов) + wip (один активный). Сессия работает до тех ",
-      "scope": "проект dotfiles"
+      "size": 1981,
+      "sha256_12": "e2b7e2f9d5c4",
+      "description": "Указатель на канон цели — скилл goal-loop в общем слое (~/.config/opencode/skills/goal-loop/SKILL.md). Здесь только шпаргалка команд; правила жизни не дублируются.",
+      "scope": "проект dotfiles",
+      "last_commit": "648bc03 2026-12-08"
     },
     {
       "layer": "dotfiles",
@@ -89,7 +108,8 @@
       "size": 2614,
       "sha256_12": "f961eab8b733",
       "description": "Письма-коммуникации Корабля — формат письма по Р-090, линт-гейт перед отправкой (lint_letter.py), доставка через ship-mail с адресацией по peer-registry. Использовать при любой отправке письма между с",
-      "scope": "проект dotfiles"
+      "scope": "проект dotfiles",
+      "last_commit": "a9e952d 2026-11-08"
     },
     {
       "layer": "dotfiles",
@@ -99,7 +119,8 @@
       "size": 4389,
       "sha256_12": "cbd4e4039909",
       "description": "Координация параллельных сессий Корабля — почта (ship-mail), ожидания (waits), сбой-захват (bugfix-capture), флеш-запись (persist). Один ход — одна точка входа; каждый ход начинается с чтения почты и ",
-      "scope": "проект dotfiles"
+      "scope": "проект dotfiles",
+      "last_commit": "648bc03 2026-12-08"
     },
     {
       "layer": "dotfiles",
@@ -109,7 +130,8 @@
       "size": 2106,
       "sha256_12": "d873ada12c55",
       "description": "Координация параллельных сессий — peer-registry адресация, tree-hygiene чужие правки через tree-cop, автоповещение о завершении, письма с продолжением. Использовать при работе в нескольких сессиях Кор",
-      "scope": "проект dotfiles"
+      "scope": "проект dotfiles",
+      "last_commit": "e38b642 2026-11-11"
     },
     {
       "layer": "dotfiles",
@@ -119,7 +141,8 @@
       "size": 4181,
       "sha256_12": "542e7e126eb9",
       "description": "Разработка по спекам — спецификация → приёмка → вердиктор. Каждая реализация идёт от утверждённой спеки в docs/specs/ проекта; правка вне спеки запрещена без её обновления; приёмка — только через вери",
-      "scope": "проект dotfiles"
+      "scope": "проект dotfiles",
+      "last_commit": "04e520d 2026-12-08"
     },
     {
       "layer": "dotfiles",
@@ -129,7 +152,8 @@
       "size": 1721,
       "sha256_12": "0b8eac6bde7d",
       "description": "Разработка по спекам — /spec канон, spec-home резолв, BLOCKED без fallback. Использовать при любой постановке/правке, требующей спеки, и при работе со спек-файлами.",
-      "scope": "проект dotfiles"
+      "scope": "проект dotfiles",
+      "last_commit": "e38b642 2026-11-11"
     },
     {
       "layer": "dotfiles",
@@ -139,7 +163,8 @@
       "size": 2589,
       "sha256_12": "fe8b7ea098fd",
       "description": "Чистое рабочее дерево при параллельной работе в dotfiles — одна task-ветка = один сюжет, до смены ветки/контекста дерево чистое. Использовать при любой git-работе в этом репо.",
-      "scope": "проект dotfiles"
+      "scope": "проект dotfiles",
+      "last_commit": "be60b60 2026-09-30"
     },
     {
       "layer": "dotfiles",
@@ -149,7 +174,8 @@
       "size": 2749,
       "sha256_12": "2f74012e7375",
       "description": "Реестр ожиданий Корабля — waits.py (add/done/list/overdue/ping), TTL, пинки, дедлайны, пришивка писем. Ни одно открытое ожидание не застаивается — просрочка это пинок, дедлайн в what. Использовать при",
-      "scope": "проект dotfiles"
+      "scope": "проект dotfiles",
+      "last_commit": "a9e952d 2026-11-08"
     },
     {
       "layer": "vault",
@@ -159,7 +185,8 @@
       "size": 3895,
       "sha256_12": "e20941915a81",
       "description": "Scoped routing guidance for named capabilities.",
-      "scope": "проект волт"
+      "scope": "проект волт",
+      "last_commit": "—"
     },
     {
       "layer": "vault",
@@ -169,7 +196,8 @@
       "size": 6834,
       "sha256_12": "fa6e30eb10d6",
       "description": "Извлечение постов из Telegram-группы @inbox_tools по теме и их классификация. Использовать когда пользователь просит \"достань посты\", \"вытащи из группы\", \"покажи что нового в теме X\", \"заскрапи Telegr",
-      "scope": "проект волт"
+      "scope": "проект волт",
+      "last_commit": "—"
     },
     {
       "layer": "vault",
@@ -179,7 +207,8 @@
       "size": 4289,
       "sha256_12": "939c02cd2c87",
       "description": "\"Decision queue management: create, list, resolve dilemma cards. Use when permission blocked, UNROUTABLE, acceptance gate, or user asks \\\"/decisions\\\".\"",
-      "scope": "проект волт"
+      "scope": "проект волт",
+      "last_commit": "—"
     },
     {
       "layer": "vault",
@@ -189,7 +218,8 @@
       "size": 1201,
       "sha256_12": "4cb51248d2ba",
       "description": "Use when the user asks to write or create an execution spec for a named project; route the file to that project's spec-home, never to Vault docs/specs unless the project is vault.",
-      "scope": "проект волт"
+      "scope": "проект волт",
+      "last_commit": "—"
     },
     {
       "layer": "ssa",
@@ -199,7 +229,8 @@
       "size": 551,
       "sha256_12": "0f4f09c910e4",
       "description": "Оценка reuse при заводе нового продукта — что переиспользуется из module-registry. Только анализ и предложение, без создания кода.",
-      "scope": "проект SSA"
+      "scope": "проект SSA",
+      "last_commit": "—"
     },
     {
       "layer": "ssa",
@@ -209,7 +240,8 @@
       "size": 518,
       "sha256_12": "b6e37332a823",
       "description": "Кросс-продуктовый свод — статусы, роадмап, задачи, решения, проблемы, техдолг. Читает product-репо только на уровне docs/статусов.",
-      "scope": "проект SSA"
+      "scope": "проект SSA",
+      "last_commit": "—"
     },
     {
       "layer": "ssa",
@@ -219,7 +251,8 @@
       "size": 455,
       "sha256_12": "fdec3ce45268",
       "description": "Реестр переиспользуемых модулей и версий их схем. Использовать при оценке reuse и контроле версий контрактов.",
-      "scope": "проект SSA"
+      "scope": "проект SSA",
+      "last_commit": "—"
     },
     {
       "layer": "ssa",
@@ -229,7 +262,8 @@
       "size": 593,
       "sha256_12": "745f009f512a",
       "description": "Читать и обновлять реестр портфеля SSA — какие продукты, где repo, где spec-home. Использовать при любом вопросе о составе портфеля.",
-      "scope": "проект SSA"
+      "scope": "проект SSA",
+      "last_commit": "—"
     },
     {
       "layer": "ekstasis",
@@ -239,57 +273,49 @@
       "size": 2259,
       "sha256_12": "beafca21d57f",
       "description": "Детерминированный workflow Ekstasis: когда куратор сохраняет отчёт чтеца или критика, применяет отмеченные правки из тетради или получает каноническое имя файла отчёта.",
-      "scope": "проект Ekstasis"
+      "scope": "проект Ekstasis",
+      "last_commit": "—"
     }
   ],
-  "dead_copies": [
+  "layers": {
+    "global": 7,
+    "dotfiles": 9,
+    "vault": 4,
+    "ssa": 4,
+    "ekstasis": 1
+  },
+  "symlinked_copies": [
     {
-      "project": "dotfiles-tasks",
-      "name": "tree-hygiene",
-      "path": "~/Projects/dotfiles-tasks/agents-a-20261020/.opencode/skills/tree-hygiene/SKILL.md",
-      "sha256_12": "fe8b7ea098fd"
+      "path": "~/Projects/dotfiles-tasks/agents-a-20261020/.opencode/skills/tree-hygiene",
+      "target": "/home/rudra/dotfiles/.opencode/skills/tree-hygiene"
     },
     {
-      "project": "dotfiles-tasks",
-      "name": "tree-hygiene",
-      "path": "~/Projects/dotfiles-tasks/agents-a-fix-20261020/.opencode/skills/tree-hygiene/SKILL.md",
-      "sha256_12": "fe8b7ea098fd"
+      "path": "~/Projects/dotfiles-tasks/agents-a-fix-20261020/.opencode/skills/tree-hygiene",
+      "target": "/home/rudra/dotfiles/.opencode/skills/tree-hygiene"
     },
     {
-      "project": "dotfiles-tasks",
-      "name": "tree-hygiene",
-      "path": "~/Projects/dotfiles-tasks/i53-lineage-20261016/.opencode/skills/tree-hygiene/SKILL.md",
-      "sha256_12": "fe8b7ea098fd"
+      "path": "~/Projects/dotfiles-tasks/i53-lineage-20261016/.opencode/skills/tree-hygiene",
+      "target": "/home/rudra/dotfiles/.opencode/skills/tree-hygiene"
     },
     {
-      "project": "dotfiles-tasks",
-      "name": "goal",
-      "path": "~/Projects/dotfiles-tasks/mcode-launcher-20261101/.opencode/skills/goal/SKILL.md",
-      "sha256_12": "939c985af7cc"
+      "path": "~/Projects/dotfiles-tasks/mcode-launcher-20261101/.opencode/skills/goal",
+      "target": "/home/rudra/dotfiles/.opencode/skills/goal"
     },
     {
-      "project": "dotfiles-tasks",
-      "name": "tree-hygiene",
-      "path": "~/Projects/dotfiles-tasks/mcode-launcher-20261101/.opencode/skills/tree-hygiene/SKILL.md",
-      "sha256_12": "fe8b7ea098fd"
+      "path": "~/Projects/dotfiles-tasks/mcode-launcher-20261101/.opencode/skills/tree-hygiene",
+      "target": "/home/rudra/dotfiles/.opencode/skills/tree-hygiene"
     },
     {
-      "project": "dotfiles-tasks",
-      "name": "tree-hygiene",
-      "path": "~/Projects/dotfiles-tasks/obsidian-servant-20261021/.opencode/skills/tree-hygiene/SKILL.md",
-      "sha256_12": "fe8b7ea098fd"
+      "path": "~/Projects/dotfiles-tasks/obsidian-servant-20261021/.opencode/skills/tree-hygiene",
+      "target": "/home/rudra/dotfiles/.opencode/skills/tree-hygiene"
     },
     {
-      "project": "dotfiles-tasks",
-      "name": "tree-hygiene",
-      "path": "~/Projects/dotfiles-tasks/rudr-a2-20261021/.opencode/skills/tree-hygiene/SKILL.md",
-      "sha256_12": "fe8b7ea098fd"
+      "path": "~/Projects/dotfiles-tasks/rudr-a2-20261021/.opencode/skills/tree-hygiene",
+      "target": "/home/rudra/dotfiles/.opencode/skills/tree-hygiene"
     },
     {
-      "project": "dotfiles-tasks",
-      "name": "tree-hygiene",
-      "path": "~/Projects/dotfiles-tasks/todo-exp-20261020/.opencode/skills/tree-hygiene/SKILL.md",
-      "sha256_12": "fe8b7ea098fd"
+      "path": "~/Projects/dotfiles-tasks/todo-exp-20261020/.opencode/skills/tree-hygiene",
+      "target": "/home/rudra/dotfiles/.opencode/skills/tree-hygiene"
     }
   ]
 }
