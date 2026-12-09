@@ -20,6 +20,7 @@
 Границы: содержимое памяти не переписывается; правится только `timestamp`.
 """
 import argparse
+import datetime
 import os
 import re
 import subprocess
@@ -143,16 +144,17 @@ def staged_fix(repo):
     if not problems:
         print("header-check: staged-шапки согласованы, править нечего")
         return 0
+    today = datetime.date.today().isoformat()
     fixed = []
     for path, head, last in problems:
-        if not last:
-            print(f"header-check: {path} — в теле нет даты, шапку не трогаю (назови файл ЦУ)")
-            continue
         rc, new = git(repo, "show", f":{path}")
         if rc != 0:
             continue
+        # Тело без новой даты (правка текста, не новая запись): ставим дату правки —
+        # иначе у гейта нет однозначного выхода, и его начнут обходить.
+        target = last if (last and (not head or last > head)) else today
         fm, body = split(new)          # берём staged-версию: она и уйдёт в коммит
-        new_fm = TS_RE.sub(f"timestamp: {last}", fm, count=1)
+        new_fm = TS_RE.sub(f"timestamp: {target}", fm, count=1)
         if new_fm == fm:
             continue
         full = os.path.join(repo, path)
@@ -160,9 +162,10 @@ def staged_fix(repo):
         with open(full, "w", encoding="utf-8") as fh:
             fh.write(new_fm + body)
         git(repo, "add", "--", path)
-        fixed.append((path, head, last))
-    for path, head, last in fixed:
-        print(f"  {path}: timestamp {head or '—'} → {last}")
+        fixed.append((path, head, target, "дата последней записи тела"
+                      if target == last else "новой даты в теле нет — дата правки"))
+    for path, head, target, why in fixed:
+        print(f"  {path}: timestamp {head or '—'} → {target}  ({why})")
     print(f"подтянуто шапок: {len(fixed)}")
     return 0
 
