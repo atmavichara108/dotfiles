@@ -20,12 +20,15 @@ from pathlib import Path
 DB = Path.home() / ".local/share/opencode/opencode.db"
 WEEK = 30
 FACTS = "OpenCode-Vault/04-Memory/facts.md"
-A_SOURCES = [
-    "04-Memory/facts.md",
-    "04-Memory/active-context.md",
-    "04-Memory/session-log/2026-10-13.md",
-    "04-Memory/session-log/2026-10-14.md",
-]
+VAULT = Path.home() / "Projects/OpenCode-Vault"
+
+
+def anchors():
+    """Якоря A вычисляются на момент прогона (перепин Лабы 09.12):
+    ядро памяти + три самых свежих лога сессий. Зашитые даты устаревают."""
+    base = ["04-Memory/facts.md", "04-Memory/active-context.md"]
+    logs = sorted((VAULT / "04-Memory/session-log").glob("*.md"), reverse=True)[:3]
+    return base + [f"04-Memory/session-log/{p.name}" for p in logs]
 
 db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
 since = int((time.time() - WEEK * 86400) * 1000)
@@ -35,6 +38,7 @@ rows = db.execute(
     " where type='tool' order by session_id, time_created",
 ).fetchall()
 
+A_SOURCES = anchors()
 reads: dict[str, dict[str, list[int]]] = {}
 full_facts = 0
 for sid, ts, data in rows:
@@ -65,6 +69,7 @@ for sid, per in reads.items():
 
 print(json.dumps({
     "окно_дней": WEEK,
+    "якоря_A": A_SOURCES,
     "сессий_с_чтениями_волта": len(reads),
     "полных_чтений_facts.md": full_facts,
     "сессий_с_повторами_по_источникам_A": repeat_files,
