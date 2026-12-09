@@ -42,6 +42,16 @@ DESC_PREFIX_MAX = 20
 REPO = os.path.join(HOME, "dotfiles")
 VAULT = os.path.join(HOME, "Projects/OpenCode-Vault")
 SSA = os.path.join(HOME, "Projects/SSA/control")
+EKSTASIS = os.path.join(HOME, "Projects/Ekstasis")
+# (слой, каталог скиллов, репозиторий, префикс пути в репозитории)
+SKILL_REPOS = [
+    ("global", os.path.join(HOME, ".config/opencode/skills"), REPO,
+     "opencode-global/.config/opencode/skills"),
+    ("dotfiles", os.path.join(REPO, ".opencode/skills"), REPO, ".opencode/skills"),
+    ("vault", os.path.join(VAULT, ".opencode/skills"), VAULT, ".opencode/skills"),
+    ("ssa", os.path.join(SSA, ".opencode/skills"), SSA, ".opencode/skills"),
+    ("ekstasis", os.path.join(EKSTASIS, ".opencode/skills"), EKSTASIS, ".opencode/skills"),
+]
 SKILL_PATH_BASES = {
     # глобальные скиллы ссылаются и на волт (01-Reference, 04-Memory), и на код;
     # `plugins/...` живёт в opencode-global/.config/opencode.
@@ -295,6 +305,12 @@ def check_layers():
         f"проверены пути в {len(SKILL_LAYERS)} слоях, все найдены" if not pviol
         else "не найдено: " + "; ".join(pviol[:4]))
 
+    # скилл на диске обязан быть в git (ЦУ 09.12: tg «не в git» при устаревшем HEAD)
+    ut = untracked_skills()
+    add(not ut, "скиллы на диске закоммичены (origin/main)",
+        "все найдены в своих репозиториях" if not ut
+        else "нет в origin/main: " + ", ".join(ut[:5]))
+
     # канон
     if os.path.exists(GLOBAL_AGENTS):
         text = open(GLOBAL_AGENTS, encoding="utf-8").read()
@@ -421,6 +437,24 @@ def skill_path_violations(layers):
                             break
                 if not found:
                     out.append(f"{layer}/{name}: {token}")
+    return out
+
+
+def untracked_skills():
+    """Скиллы на диске, которых нет в origin/main своего репозитория (ЦУ 09.12)."""
+    out = []
+    for layer, directory, repo, prefix in SKILL_REPOS:
+        if not os.path.isdir(directory):
+            continue
+        for name in sorted(os.listdir(directory)):
+            if not os.path.exists(os.path.join(directory, name, "SKILL.md")):
+                continue
+            rel = f"{prefix}/{name}/SKILL.md"
+            if os.path.exists(os.path.join(repo, rel)):
+                continue
+            if repo_has(repo, rel):
+                continue
+            out.append(f"{layer}/{name}")
     return out
 
 
