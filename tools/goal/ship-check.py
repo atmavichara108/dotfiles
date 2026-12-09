@@ -7,7 +7,8 @@
      гонка за пункт, маркеры финала, повреждённый файл);
   2) слои команд /loop — общий слой (~/.config/opencode), dotfiles и каждый проект
      с .opencode: старая версия (5 verify-циклов) или новая (пункты+маркеры);
-  3) практика: у закрытых пунктов живых целей есть evidence;
+  3) практика: у закрытых пунктов живых целей есть evidence; различимость
+     описаний скиллов (общий префикс не длиннее DESC_PREFIX_MAX);
   4) каноны Р-Д-090 (внутри общей цели — файл, не письма) и Р-Д-091
      (цель = чек-лист пунктов, маркеры финала) в AGENTS.md.
 
@@ -19,6 +20,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +30,13 @@ HOME = os.path.expanduser("~")
 GOAL = os.path.join(HOME, "dotfiles/tools/goal/goal.py")
 GLOBAL_CMD = os.path.join(HOME, ".config/opencode/command/loop.md")
 GLOBAL_AGENTS = os.path.join(HOME, ".config/opencode/AGENTS.md")
+SKILL_LAYERS = [
+    ("global", os.path.join(HOME, ".config/opencode/skills")),
+    ("dotfiles", os.path.join(HOME, "dotfiles/.opencode/skills")),
+]
+# Решение ЦУ (cu-lab-four-vars-1209-answer): описания скиллов должны различаться
+# в начале; длинный общий префикс = неразличимость на входе.
+DESC_PREFIX_MAX = 20
 GOALS_DIR = os.path.join(HOME, ".local/state/opencode/goals")
 # Агрегат Р-039 живёт рядом с каталогом целей, а не внутри него: без него
 # проверка давала бы ложную гарантию «покрыты все цели» (УАС, 08.12).
@@ -261,6 +270,13 @@ def check_layers():
         f"целей {checked}, нарушений 0" if not violations
         else f"без evidence: {', '.join(violations[:5])}")
 
+    # различимость описаний скиллов (ЦУ 09.12)
+    dviol = desc_prefix_violations(SKILL_LAYERS)
+    add(not dviol, "различимость описаний скиллов",
+        "общий префикс ≤ %d символов" % DESC_PREFIX_MAX if not dviol
+        else "совпадающий префикс: " + ", ".join(
+            f"{a}/{b} ({n})" for _, a, b, n in dviol[:4]))
+
     # канон
     if os.path.exists(GLOBAL_AGENTS):
         text = open(GLOBAL_AGENTS, encoding="utf-8").read()
@@ -306,6 +322,46 @@ def scan_practice(files):
             if item.get("status") == "done" and not str(item.get("evidence") or "").strip():
                 violations.append(f"{name}:{item.get('id')}")
     return checked, violations
+
+
+def skill_descriptions(directory):
+    """{имя: description} из SKILL.md каталога."""
+    out = {}
+    if not os.path.isdir(directory):
+        return out
+    for name in sorted(os.listdir(directory)):
+        f = os.path.join(directory, name, "SKILL.md")
+        try:
+            text = open(f, encoding="utf-8").read()
+        except OSError:
+            continue
+        m = re.search(r"^---\n(.*?)\n---", text, re.S)
+        fm = m.group(1) if m else ""
+        d = re.search(r"^description:\s*(.+)$", fm, re.M)
+        if d:
+            out[name] = d.group(1).strip()
+    return out
+
+
+def common_prefix_len(a, b):
+    n = 0
+    while n < min(len(a), len(b)) and a[n] == b[n]:
+        n += 1
+    return n
+
+
+def desc_prefix_violations(layers):
+    """[(слой, имя1, имя2, длина общего префикса)] для пар с префиксом > лимита."""
+    out = []
+    for layer, directory in layers:
+        skills = skill_descriptions(directory)
+        names = sorted(skills)
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                n = common_prefix_len(skills[a], skills[b])
+                if n > DESC_PREFIX_MAX:
+                    out.append((layer, a, b, n))
+    return out
 
 
 def main():
