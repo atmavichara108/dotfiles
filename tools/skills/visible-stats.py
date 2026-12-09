@@ -36,11 +36,13 @@ def load(path=LOG):
     return rows
 
 
-def summarize(rows):
+def summarize(rows, include_bench=False):
     per_skill = Counter()
     per_day = defaultdict(Counter)
     sessions = set()
     for row in rows:
+        if not include_bench and row.get("context") == "bench":
+            continue
         day = datetime.fromtimestamp(int(row.get("ts", 0)),
                                      tz=timezone.utc).strftime("%Y-%m-%d")
         sessions.add(row.get("session_id"))
@@ -53,7 +55,8 @@ def summarize(rows):
 
 def main(argv):
     rows = load()
-    per_skill, per_day, sessions = summarize(rows)
+    include_bench = "--include-bench" in argv
+    per_skill, per_day, sessions = summarize(rows, include_bench=include_bench)
     if "--csv" in argv:
         w = csv.writer(sys.stdout)
         w.writerow(["day", "skill", "offered"])
@@ -61,7 +64,10 @@ def main(argv):
             for name, n in sorted(per_day[day].items()):
                 w.writerow([day, name, n])
         return 0
-    print(f"записей: {len(rows)}, сессий: {sessions}")
+    bench = sum(1 for r in rows if r.get("context") == "bench")
+    print(f"записей: {len(rows)} (бенч: {bench}; "
+          f"{'включены' if include_bench else 'исключены'} — см. --include-bench), "
+          f"сессий: {sessions}")
     if not per_skill:
         print("данных нет: плагин пишет только после первого запроса")
         return 0

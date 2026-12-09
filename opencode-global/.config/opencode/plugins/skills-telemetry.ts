@@ -63,10 +63,15 @@ export default Plugin.define({
         const cwd = String(process.cwd())
         const skills = visibleSkills(cwd)
         if (!skills.length) return
+        // Бенч-сессии (ROTATOR_DISABLED=1, песочница /tmp) — не «живое
+        // использование»: помечаем, чтобы сводка их не смешивала с ним.
+        const bench = process.env.ROTATOR_DISABLED === "1"
+          || cwd.startsWith("/tmp/")
         const row = {
           ts: Math.floor(Date.now() / 1000),
           session_id: sessionID,
           cwd,
+          context: bench ? "bench" : "live",
           skills,
         }
         mkdirSync(join(HOME, ".local", "state", "opencode", "telemetry"),
