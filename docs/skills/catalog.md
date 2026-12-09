@@ -1,6 +1,6 @@
 # Каталог скиллов Корабля
 
-Синтез: 2026-12-09T18:57. Источник: `docs/skills/catalog.json` (генерируется `tools/skills/catalog.py`, руками не править).
+Синтез: 2026-12-09T19:17. Источник: `docs/skills/catalog.json` (генерируется `tools/skills/catalog.py`, руками не править).
 
 > **Держатель каталога:** Spellmaster (кафедра заклинаний).
 > **Инфраструктура:** ИЦ — генерация, проверка видимости (`ship-check`), исполнение правок.
@@ -33,10 +33,10 @@
 | dotfiles | `spec-first` | рабочий | УАС (файл создан ОШ 11.11) | Найти спеку перед работой — /spec канон, spec-home резолв, BLOCKED без fallback. | `7c6743b9cff8` | 1726 | e38b642 2026-11-11 |
 | dotfiles | `tree-hygiene` | рабочий | dotfiles (sysop) | Чистое рабочее дерево при параллельной работе в dotfiles — одна task-ветка = оди | `fe8b7ea098fd` | 2589 | be60b60 2026-09-30 |
 | dotfiles | `waits-registry` | рабочий | кафедра заклинаний (Spellmaster) | Реестр ожиданий Корабля — waits.py (add/done/list/overdue/ping), TTL, пинки, дед | `2f74012e7375` | 2749 | a9e952d 2026-11-08 |
-| vault | `capability-routing` | рабочий | волт / ЦУ | Scoped routing guidance for named capabilities. | `e20941915a81` | 3895 | — |
+| vault | `capability-routing` | рабочий | волт / ЦУ | Маршрутизация именованных возможностей — подсказки, каким путём вести возможност | `aa2ee7ba72e7` | 3952 | — |
 | vault | `capture` | рабочий | волт | Извлечение постов из Telegram-группы @inbox_tools по теме и их классификация. Ис | `fa6e30eb10d6` | 6834 | — |
-| vault | `decision-queue` | рабочий | волт | "Decision queue management: create, list, resolve dilemma cards. Use when permis | `939c02cd2c87` | 4289 | — |
-| vault | `spec-write-routing` | рабочий | волт | Use when the user asks to write or create an execution spec for a named project; | `4cb51248d2ba` | 1201 | — |
+| vault | `decision-queue` | рабочий | волт | Очередь решений — создать, показать, закрыть карточку дилеммы. Использовать, ког | `9f16d2c8d8fc` | 4311 | — |
+| vault | `spec-write-routing` | рабочий | волт | Написать спеку проекта — когда пользователь просит исполнительную спеку для назв | `0b8bd49fb7d1` | 1204 | — |
 | ssa | `bootstrap-assess` | рабочий | SSA | Оценка reuse при заводе нового продукта — что переиспользуется из module-registr | `0f4f09c910e4` | 551 | — |
 | ssa | `cross-status` | рабочий | SSA | Кросс-продуктовый свод — статусы, роадмап, задачи, решения, проблемы, техдолг. Ч | `b6e37332a823` | 518 | — |
 | ssa | `module-registry` | рабочий | SSA | Реестр переиспользуемых модулей и версий их схем. Использовать при оценке reuse  | `fdec3ce45268` | 455 | — |
