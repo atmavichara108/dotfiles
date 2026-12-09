@@ -333,6 +333,33 @@ def check_layers():
         add(False, "шапки памяти не отстают от тела",
             "нет инструмента header-check.py или каталога 04-Memory")
 
+    # проверка шапок обязана КУСАТЬСЯ — каждый прогон доказывает это сам (ЦУ 09.12).
+    # Тот же инструмент на нарочно испорченных данных: должен дать код 1 и сказать,
+    # что именно отстало; на здоровых — код 0. Молчаливо согласный прибор
+    # опаснее отсутствующего.
+    if os.path.isfile(hc):
+        neg = tempfile.mkdtemp(prefix="hdr-neg-")
+        pos = tempfile.mkdtemp(prefix="hdr-pos-")
+        try:
+            with open(os.path.join(neg, "x.md"), "w", encoding="utf-8") as fh:
+                fh.write("---\ntype: Memory\ntimestamp: 2026-01-01\n---\n\n"
+                         "## Ход 2026-06-06\nтело\n")
+            with open(os.path.join(pos, "x.md"), "w", encoding="utf-8") as fh:
+                fh.write("---\ntype: Memory\ntimestamp: 2026-06-06\n---\n\n"
+                         "## Ход 2026-06-06\nтело\n")
+            pn = subprocess.run([sys.executable, hc, "--dir", neg],
+                                capture_output=True, text=True)
+            pp = subprocess.run([sys.executable, hc, "--dir", pos],
+                                capture_output=True, text=True)
+            bit = ("шапка" in pn.stdout and "2026-01-01" in pn.stdout)
+            ok = pn.returncode == 1 and pp.returncode == 0 and bit
+            add(ok, "проверка шапок кусается (негативный прогон)",
+                f"испорченные: rc={pn.returncode} (нужен 1, назван файл и даты) | "
+                f"здоровые: rc={pp.returncode} (нужен 0)")
+        finally:
+            shutil.rmtree(neg, ignore_errors=True)
+            shutil.rmtree(pos, ignore_errors=True)
+
     # канон
     if os.path.exists(GLOBAL_AGENTS):
         text = open(GLOBAL_AGENTS, encoding="utf-8").read()
