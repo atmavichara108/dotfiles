@@ -16,6 +16,28 @@ import re
 import subprocess
 
 HOME = os.path.expanduser("~")
+DECLARATIONS = "docs/skills/declarations.md"
+
+
+def declarations():
+    """status/owner/assigned из declarations.md (yaml-блок). Нет записи —
+    честное «не объявлено», а не догадка (правило §9)."""
+    try:
+        text = open(DECLARATIONS, encoding="utf-8").read()
+    except OSError:
+        return {}
+    import re as _re
+    m = _re.search(r"```yaml\n(.*?)```", text, _re.S)
+    if not m:
+        return {}
+    try:
+        import yaml
+        data = yaml.safe_load(m.group(1)) or {}
+    except Exception:  # noqa: BLE001 — битый yaml не должен ломать каталог
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 LAYERS = [
     ("global", os.path.expanduser("~/.config/opencode/skills"),
      "общий слой: все агенты, любой проект"),
@@ -67,8 +89,15 @@ def main():
                            "sha256_12": h, "description": desc[:200],
                            "scope": scope, "last_commit": gitinfo(f)})
             layers_count[layer] = layers_count.get(layer, 0) + 1
+    decl = declarations()
+    for skill in skills:
+        d = decl.get(skill["name"]) or {}
+        skill["status"] = d.get("status", "не объявлено")
+        skill["owner"] = d.get("owner", "не объявлено")
+        skill["assigned"] = d.get("assigned", [])
     cat = {"generated": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M%z"),
            "skills": skills, "layers": layers_count,
+           "declarations_source": DECLARATIONS if decl else None,
            "symlinked_copies": symlinked_copies()}
     os.makedirs("docs/skills", exist_ok=True)
     with open("docs/skills/catalog.json", "w", encoding="utf-8") as f:
@@ -86,12 +115,13 @@ def main():
         lines.append(f"- **{layer}** — {len(names)}: " +
                      ", ".join(f"`{n}`" for n in names))
     lines += ["", "## Инвентарь по слоям", "",
-              "| слой | скилл | описание | sha256/12 | размер | коммит |",
-              "|---|---|---|---|---|---|"]
+              "| слой | скилл | статус | владелец | описание | sha256/12 | размер | коммит |",
+              "|---|---|---|---|---|---|---|---|"]
     order = {l: i for i, (l, _, _) in enumerate(LAYERS)}
     for s in sorted(skills, key=lambda x: (order.get(x["layer"], 9), x["name"])):
-        lines.append(f"| {s['layer']} | `{s['name']}` | {s['description'][:100]} "
-                     f"| `{s['sha256_12']}` | {s['size']} | {s['last_commit']} |")
+        lines.append(f"| {s['layer']} | `{s['name']}` | {s['status']} | {s['owner']} "
+                     f"| {s['description'][:80]} | `{s['sha256_12']}` | {s['size']} "
+                     f"| {s['last_commit']} |")
     if cat["symlinked_copies"]:
         lines += ["", "## Ссылки вместо копий (мёртвые проекты)", ""]
         for c in cat["symlinked_copies"]:
