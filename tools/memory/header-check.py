@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""header-check — шапка файла памяти не должна отставать от тела.
+
+Дефект 09.12 (ЦУ): `04-Memory/active-context.md` имел `timestamp: 2026-10-15`,
+изменён 07.12 — шапка врала на два месяца. Для поиска это ложная свежесть.
+
+Режимы:
+  scan [--dir PATH]            список файлов, где шапка отстаёт от последней
+                               даты в теле; код 1, если есть расхождения
+  --staged [--repo PATH] [--strict]
+                               проверить staged-дифф: тело изменено, строка
+                               `timestamp:` — нет. По умолчанию WARN (чужие
+                               ветки не должны падать), --strict — код 1
+  --fix [--dir PATH]           подтянуть `timestamp` к последней дате в теле
+                               (описание не трогаем: это смысл, не дата)
+
+Границы: содержимое памяти не переписывается; правится только `timestamp`.
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+DEFAULT_DIR = os.path.expanduser("~/Projects/OpenCode-Vault/04-Memory")
+DATE_RE = re.compile(r"20\d{2}-\d{2}-\d{2}")
+TS_RE = re.compile(r"^timestamp:\s*(20\d{2}-\d{2}-\d{2})", re.M)
+FM_RE = re.compile(r"^---\n.*?\n---\n", re.S)
+
+
+def split(text):
+    """(frontmatter, body)"""
+    m = FM_RE.match(text)
+    if not m:
+        return "", text
+    return m.group(0), text[m.end():]
+
+
+def body_last_date(text):
+    _, body = split(text)
+    dates = DATE_RE.findall(body)
+    return max(dates) if dates else None
+
+
+def header_date(text):
+    m = TS_RE.search(split(text)[0])
+    return m.group(1) if m else None
+
+
+def scan(directory):
+    drift = []
+    total = 0
+    for name in sorted(os.listdir(directory)):
+        if not name.endswith(".md"):
+            continue
+        path = os.path.join(directory, name)
+        try:
+            text = open(path, encoding="utf-8").read()
+        except OSError:
+            continue
+        total += 1
+        head, last = header_date(text), body_last_date(text)
+        if head and last and head < last:
+            drift.append((name, head, last))
+    return total, drift
+
+
+def fix(directory):
+    changed = []
+    for name, head, last in scan(directory)[1]:
+        path = os.path.join(directory, name)
+        text = open(path, encoding="utf-8").read()
+        fm, body = split(text)
+        new_fm = TS_RE.sub(f"timestamp: {last}", fm, count=1)
+        open(path, "w", encoding="utf-8").write(new_fm + body)
+        changed.append((name, head, last))
+    return changed
+
+
+def git(repo, *args):
+    p = subprocess.run(["git", "-C", repo] + list(args),
+                       capture_output=True, text=True)
+    return p.returncode, p.stdout
+
+
+def staged(repo, strict):
+    rc, out = git(repo, "diff", "--cached", "--name-only")
+    if rc != 0:
+        print(f"header-check: {repo} не git-репозиторий — пропуск")
+        return 0
+    problems = []
+    for path in [x.strip() for x in out.splitlines() if x.strip()]:
+        if "/04-Memory/" not in f"/{path}" or not path.endswith(".md"):
+            continue
+        rc_old, old = git(repo, "show", f"HEAD:{path}")
+        rc_new, new = git(repo, "show", f":{path}")
+        if rc_old != 0 or rc_new != 0:
+            continue  # новый/удалённый файл — не судим
+        _, body_old = split(old)
+        _, body_new = split(new)
+        if body_old == body_new:
+            continue
+        if header_date(old) == header_date(new):
+            problems.append(path)
+    if not problems:
+        return 0
+    for p in problems:
+        print(f"header-check: тело изменено, timestamp не обновлён: {p}")
+    if strict:
+        print("header-check: FAIL (--strict) — шапка отстала от тела")
+        return 1
+    print("header-check: WARN — шапка отстала от тела (чужую ветку не валим)")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dir", default=DEFAULT_DIR)
+    ap.add_argument("--fix", action="store_true")
+    ap.add_argument("--staged", action="store_true")
+    ap.add_argument("--repo", default=os.path.expanduser("~/Projects/OpenCode-Vault"))
+    ap.add_argument("--strict", action="store_true")
+    a = ap.parse_args()
+
+    if a.staged:
+        return staged(a.repo, a.strict)
+    if a.fix:
+        changed = fix(a.dir)
+        for name, head, last in changed:
+            print(f"  {name}: timestamp {head} → {last}")
+        print(f"подтянуто шапок: {len(changed)}")
+        return 0
+    total, drift = scan(a.dir)
+    for name, head, last in drift:
+        print(f"  {name}: шапка {head} < тело {last}")
+    print(f"проверено {total} файлов, отстают {len(drift)}")
+    return 1 if drift else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
