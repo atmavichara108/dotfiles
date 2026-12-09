@@ -316,25 +316,22 @@ def check_layers():
         "все найдены в своих репозиториях" if not ut
         else "нет в origin: " + ", ".join(ut[:5]))
 
-    # шапки памяти не отстают от тела (ЦУ 09.12)
-    mem_bad = []
+    # шапки памяти не отстают от тела (ЦУ 09.12). Логика ОДНА: инструмент
+    # tools/memory/header-check.py — тот же, что стоит в pre-commit волта.
+    # Своей копии правил в проверке нет, иначе приборы разъедутся.
+    hc = os.path.join(HOME, "dotfiles/tools/memory/header-check.py")
     mem_dir = os.path.join(VAULT, "04-Memory")
-    if os.path.isdir(mem_dir):
-        for name in sorted(os.listdir(mem_dir)):
-            if not name.endswith(".md"):
-                continue
-            try:
-                text = open(os.path.join(mem_dir, name), encoding="utf-8").read()
-            except OSError:
-                continue
-            mt = re.search(r"^timestamp:\s*(20\d{2}-\d{2}-\d{2})", text, re.M)
-            body = re.sub(r"^---\n.*?\n---\n", "", text, count=1, flags=re.S)
-            dates = re.findall(r"20\d{2}-\d{2}-\d{2}", body)
-            if mt and dates and mt.group(1) < max(dates):
-                mem_bad.append(f"{name} ({mt.group(1)}<{max(dates)})")
-    add(not mem_bad, "шапки памяти не отстают от тела",
-        "все файлы 04-Memory согласованы" if not mem_bad
-        else "отстают: " + ", ".join(mem_bad[:4]))
+    if os.path.isfile(hc) and os.path.isdir(mem_dir):
+        p = subprocess.run([sys.executable, hc, "--dir", mem_dir],
+                           capture_output=True, text=True)
+        bad = [ln.strip() for ln in p.stdout.splitlines() if "шапка" in ln]
+        memo = "инструмент tools/memory/header-check.py, 04-Memory"
+        add(p.returncode == 0, "шапки памяти не отстают от тела",
+            f"{memo}: согласованы" if p.returncode == 0
+            else f"{memo}: отстают — " + "; ".join(bad[:4]))
+    else:
+        add(False, "шапки памяти не отстают от тела",
+            "нет инструмента header-check.py или каталога 04-Memory")
 
     # канон
     if os.path.exists(GLOBAL_AGENTS):
