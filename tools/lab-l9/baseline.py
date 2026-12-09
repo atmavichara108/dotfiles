@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """L9 baseline «до» (метод B протокола): счётчики по журналу сессий OpenCode.
 
-Окно: фиксированное, последние 30 дней (7-дневное окно дало 0 read-вызовов — данные слишком свежие). Только счётчики/пути — содержимое не берём.
+Окно: фиксированное, последние 30 дней. Только счётчики/пути — содержимое
+не берём.
+
+Источник — ЖИВАЯ таблица частей `session_part` (V2). До 09.12 инструмент читал
+`part` (V1), которая не пополняется с 2026-09-27: отсюда были ложные нули, а
+прежний диагноз «7-дневное окно — данные слишком свежие» был неверным лечением
+(окно расширили до 30 дней, ноль остался). Причина была в таблице, не в окне.
 (1) полные чтения facts.md; (2) повторные чтения одного файла в одной сессии
 для источников набора A; (3) прокси «ходов до ответа»: число read/grep-вызовов
 в сессиях окна до первого обращения к ожидаемому источнику запроса A.
@@ -25,8 +31,8 @@ db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
 since = int((time.time() - WEEK * 86400) * 1000)
 
 rows = db.execute(
-    "select session_id, time_created, data from part"
-    " where json_extract(data,'$.type')='tool' order by session_id, time_created",
+    "select session_id, time_created, data from session_part"
+    " where type='tool' order by session_id, time_created",
 ).fetchall()
 
 reads: dict[str, dict[str, list[int]]] = {}
@@ -40,7 +46,7 @@ for sid, ts, data in rows:
         continue
     st = d.get("state") or {}
     inp = st.get("input") or d.get("input") or {}
-    tool, fp = d.get("tool"), inp.get("filePath") or inp.get("path") or ""
+    tool, fp = d.get("name"), inp.get("filePath") or inp.get("path") or ""
     if tool != "read" or "OpenCode-Vault" not in str(fp):
         continue
     rel = str(fp).split("OpenCode-Vault/")[-1]
