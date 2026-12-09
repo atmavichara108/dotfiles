@@ -523,9 +523,23 @@ def main():
         base_rev = subprocess.run(["git", "-C", os.path.dirname(os.path.dirname(
             os.path.dirname(os.path.abspath(__file__)))), "rev-parse", "--short",
             "origin/main"], capture_output=True, text=True).stdout.strip() or "?"
+        import hashlib as _h
+        inputs = {
+            "AGENTS.md": os.path.join(HOME, ".config/opencode/AGENTS.md"),
+            "loop.md(global)": os.path.join(HOME, ".config/opencode/command/loop.md"),
+            "loop.md(dotfiles)": os.path.join(HOME, "dotfiles/.opencode/command/loop.md"),
+            "goal.py": GOAL,
+        }
+        ih = []
+        for label, path in inputs.items():
+            try:
+                ih.append(f"{label}={_h.sha256(open(path, 'rb').read()).hexdigest()[:10]}")
+            except OSError:
+                ih.append(f"{label}=нет")
         print(f"паспорт: база origin/main={base_rev} | "
               f"дата={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} | "
               f"песочница={sandbox} | проверок={len(rows)}")
+        print("входы: " + " | ".join(ih))
         for r in rows:
             print(f"  {'PASS' if r['ok'] else 'FAIL'}  {r['area']:<44} {r['detail']}")
         print("═" * 78)
