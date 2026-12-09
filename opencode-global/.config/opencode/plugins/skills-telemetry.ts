@@ -18,6 +18,7 @@ import { join } from "node:path"
 const HOME = process.env.HOME ?? ""
 const STATE = join(HOME, ".local", "state", "opencode", "telemetry", "skills-visible.jsonl")
 const GLOBAL_SKILLS = join(HOME, ".config", "opencode", "skills")
+const promptCounts = new Map<string, number>()
 
 type SkillRow = { name: string, sha12: string, layer: string }
 
@@ -63,14 +64,31 @@ export default Plugin.define({
         const cwd = String(process.cwd())
         const skills = visibleSkills(cwd)
         if (!skills.length) return
+        // Счётчик запросов в этой сессии (в памяти процесса): позволяет считать
+        // «предложений на сессию», а не «записей журнала» (заявка Spellmaster).
+        const n = (promptCounts.get(sessionID) ?? 0) + 1
+        promptCounts.set(sessionID, n)
+        // Начало сессии, если приложение его отдаёт; иначе null.
+        let started: number | null = null
+        try {
+          const s0 = await ctx.session.get({ sessionID })
+          const t = s0?.time?.created ?? s0?.created
+          if (typeof t === "number") started = t
+        } catch {}
         // Бенч-сессии (ROTATOR_DISABLED=1, песочница /tmp) — не «живое
         // использование»: помечаем, чтобы сводка их не смешивала с ним.
         const bench = process.env.ROTATOR_DISABLED === "1"
           || cwd.startsWith("/tmp/")
+        // Слои, откуда пришли скиллы: «7 из 25» становится объяснимым без
+        // ручного разбора (смещение среды — заявка Spellmaster).
+        const layers = [...new Set(skills.map((x: any) => x.layer))].sort()
         const row = {
           ts: Math.floor(Date.now() / 1000),
           session_id: sessionID,
+          session_started: started,
+          prompt_n: n,
           cwd,
+          layers,
           context: bench ? "bench" : "live",
           skills,
         }

@@ -36,6 +36,30 @@ def load(path=LOG):
     return rows
 
 
+def coverage(rows, include_bench=False):
+    """Окно и охват: число без базы не число (§9 в приложении к метрике)."""
+    rows = [r for r in rows
+            if include_bench or r.get("context") != "bench"]
+    if not rows:
+        return {"окно": None, "записей": 0, "сессий": 0, "слои": {}}
+    ts = [int(r.get("ts", 0)) for r in rows]
+    lo = datetime.fromtimestamp(min(ts), tz=timezone.utc)
+    hi = datetime.fromtimestamp(max(ts), tz=timezone.utc)
+    per_layer = Counter()
+    for r in rows:
+        ls = r.get("layers") or sorted({x.get("layer") for x in (r.get("skills") or [])})
+        for layer in ls:
+            if layer:
+                per_layer[layer] += 1
+    return {
+        "окно": f"{lo:%Y-%m-%d %H:%M} … {hi:%Y-%m-%d %H:%M} UTC",
+        "длительность_ч": round((max(ts) - min(ts)) / 3600, 1),
+        "записей": len(rows),
+        "сессий": len({r.get("session_id") for r in rows}),
+        "слои": dict(per_layer),
+    }
+
+
 def summarize(rows, include_bench=False):
     per_skill = Counter()
     per_day = defaultdict(Counter)
@@ -65,9 +89,13 @@ def main(argv):
                 w.writerow([day, name, n])
         return 0
     bench = sum(1 for r in rows if r.get("context") == "bench")
+    cov = coverage(rows, include_bench=include_bench)
     print(f"записей: {len(rows)} (бенч: {bench}; "
           f"{'включены' if include_bench else 'исключены'} — см. --include-bench), "
           f"сессий: {sessions}")
+    print(f"окно: {cov['окно']} ({cov.get('длительность_ч')} ч) | охват: "
+          f"{cov['записей']} записей / {cov['сессий']} сессий")
+    print(f"слои: {cov['слои']}")
     if not per_skill:
         print("данных нет: плагин пишет только после первого запроса")
         return 0
