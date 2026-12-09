@@ -11,8 +11,11 @@
                                проверить staged-дифф: тело изменено, строка
                                `timestamp:` — нет. По умолчанию WARN (чужие
                                ветки не должны падать), --strict — код 1
-  --fix [--dir PATH]           подтянуть `timestamp` к последней дате в теле
-                               (описание не трогаем: это смысл, не дата)
+  --fix [--staged] [--dir PATH]
+                               подтянуть `timestamp` к последней дате в теле
+                               (описание не трогаем: это смысл, не дата).
+                               С --staged правит только staged-файлы и
+                               пере-staged их — это команда из сообщения гейта
 
 Границы: содержимое памяти не переписывается; правится только `timestamp`.
 """
@@ -83,11 +86,11 @@ def git(repo, *args):
     return p.returncode, p.stdout
 
 
-def staged(repo, strict):
+def staged_problems(repo):
+    """[(path, old_header, подсказка_даты)] по staged-диффу; None — не git-репо."""
     rc, out = git(repo, "diff", "--cached", "--name-only")
     if rc != 0:
-        print(f"header-check: {repo} не git-репозиторий — пропуск")
-        return 0
+        return None
     problems = []
     for path in [x.strip() for x in out.splitlines() if x.strip()]:
         if "/04-Memory/" not in f"/{path}" or not path.endswith(".md"):
@@ -101,15 +104,66 @@ def staged(repo, strict):
         if body_old == body_new:
             continue
         if header_date(old) == header_date(new):
-            problems.append(path)
+            problems.append((path, header_date(new), body_last_date(new)))
+    return problems
+
+
+FIX_HINT = ("{prog} --fix --staged && git add {paths}")
+
+
+def staged(repo, strict):
+    problems = staged_problems(repo)
+    if problems is None:
+        print(f"header-check: {repo} не git-репозиторий — пропуск")
+        return 0
     if not problems:
         return 0
-    for p in problems:
-        print(f"header-check: тело изменено, timestamp не обновлён: {p}")
+    for path, head, last in problems:
+        print(f"header-check: тело изменено, timestamp не обновлён: {path}"
+              f" (шапка {head or '—'}, последняя дата тела {last or '—'})")
+    # Готовые команды исправления: человек должен нажать, а не искать доку.
+    print("header-check: исправление: "
+          + FIX_HINT.format(prog=os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                              "header-check.py"),
+                            paths=" ".join(p for p, _, _ in problems)))
+    print("header-check: либо вручную — подтяни `timestamp:` в шапке к дате последней записи тела")
     if strict:
         print("header-check: FAIL (--strict) — шапка отстала от тела")
         return 1
     print("header-check: WARN — шапка отстала от тела (чужую ветку не валим)")
+    return 0
+
+
+def staged_fix(repo):
+    """Подтянуть timestamp в staged-файлах к последней дате их staged-тела и пере-staged."""
+    problems = staged_problems(repo)
+    if problems is None:
+        print(f"header-check: {repo} не git-репозиторий — пропуск")
+        return 0
+    if not problems:
+        print("header-check: staged-шапки согласованы, править нечего")
+        return 0
+    fixed = []
+    for path, head, last in problems:
+        if not last:
+            print(f"header-check: {path} — в теле нет даты, шапку не трогаю (назови файл ЦУ)")
+            continue
+        rc, new = git(repo, "show", f":{path}")
+        if rc != 0:
+            continue
+        fm, body = split(new)          # берём staged-версию: она и уйдёт в коммит
+        new_fm = TS_RE.sub(f"timestamp: {last}", fm, count=1)
+        if new_fm == fm:
+            continue
+        full = os.path.join(repo, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as fh:
+            fh.write(new_fm + body)
+        git(repo, "add", "--", path)
+        fixed.append((path, head, last))
+    for path, head, last in fixed:
+        print(f"  {path}: timestamp {head or '—'} → {last}")
+    print(f"подтянуто шапок: {len(fixed)}")
     return 0
 
 
@@ -123,6 +177,8 @@ def main():
     a = ap.parse_args()
 
     if a.staged:
+        if a.fix:
+            return staged_fix(a.repo)
         return staged(a.repo, a.strict)
     if a.fix:
         changed = fix(a.dir)
