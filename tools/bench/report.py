@@ -86,6 +86,28 @@ class ReportWriter:
               f"FAIL {result.get('total_fail', 0)} | ERROR {result.get('total_error', 0)}")
         print(f"success_rate: {result.get('success_rate', 0.0):.1%} | "
               f"error_rate: {result.get('error_rate', 0.0):.1%}")
+        # error_rate считается по ПОПЫТКАМ, а не по задачам: строка «ERROR 0» и
+        # «error_rate 7.1%» одновременно путают читателя. Называем прямо.
+        attempts = [a for r in result.get("category_results", [])
+                    for a in r.get("attempts", [])]
+        terr = [a for a in attempts if a.get("status") == "error"]
+        if attempts:
+            kinds = {}
+            for a in terr:
+                kinds[a.get("error_kind") or "?"] = kinds.get(a.get("error_kind") or "?", 0) + 1
+            det = ", ".join(f"{k}: {v}" for k, v in sorted(kinds.items())) or "—"
+            print(f"транспортные ошибки попыток: {len(terr)}/{len(attempts)} "
+                  f"({len(terr)/len(attempts):.1%}) — {det}")
+        # Частичная задача из-за таймаута — это не провал способности, и это
+        # должно быть видно в отчёте, а не выясняться чтением JSON.
+        for r in result.get("category_results", []):
+            if r.get("avg_score", 1) >= 1:
+                continue
+            lost = [a for a in r.get("attempts", []) if a.get("status") == "error"]
+            if lost:
+                print(f"  транспортный частичный: {r.get('task_id')} "
+                      f"({len(lost)} из {len(r.get('attempts', []))} попыток — "
+                      f"{lost[0].get('error_kind')}: {lost[0].get('error')})")
         f = result.get("faithfulness") or {}
         print(f"faithfulness: {f.get('verdict', 'n/a')} "
               f"(fabrications: {f.get('fabrications', 'n/a')})")
