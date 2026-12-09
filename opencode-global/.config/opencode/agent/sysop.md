@@ -1,7 +1,7 @@
 ---
 description: Приёмочная сессия конгломерата при SSA/control — технарь-приёмщик (гипервизор/песочница, стенды, приёмочные тесты, скриншоты на машине покупателя).
 mode: primary
-model: newapi/free-general
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.2
 steps: 60
 permission:

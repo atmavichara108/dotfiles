@@ -1,7 +1,7 @@
 ---
 description: "system-audit: глобальный read-only аудит системы и экосистемы по sourced evidence"
 mode: subagent
-model: newapi/free-general
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.1
 steps: 40
 permission:

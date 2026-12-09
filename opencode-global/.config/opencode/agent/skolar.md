@@ -1,7 +1,7 @@
 ---
 description: "Школа концептуальных изысканий (Skolar) — primary исследовательского крыла ХПФ (не путать с Храмом — Philosopher, lead): перевод внешней мудрости в карточки-кандидаты доктрины, справки для гейт-вердиктов (М-001), выращивание tension_with для карточек."
 mode: primary
-model: newapi/free-general
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.3
 steps: 60
 permission:
