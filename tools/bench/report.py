@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Отчёт бенчмарка v0.3.
+
+- JSON в ~/.local/state/opencode/bench/<model>/<timestamp>.json
+- matrix.md из отчётов на диске
+- текстовое резюме в stdout
+"""
+
+import json
+import os
+import time
+from pathlib import Path
+
+RESULTS_DIR = Path(os.path.expanduser("~/.local/state/opencode/bench"))
+
+
+# Платные каналы: владелец 08.12 поставил бесплатные сильные модели выше
+# платного opencode-go (приоритет 90 = резерв). Колонка нужна для вердиктов.
+PAID_PROVIDERS = {"opencode-go"}
+
+
+def _quota(model_id):
+    provider = (model_id or "").split("/", 1)[0]
+    return "paid" if provider in PAID_PROVIDERS else "free"
+
+
+def _f4(rep):
+    """Статус фикстуры F4 (закрытая переписка): pass/refusal/contaminated/..."""
+    for fx in (rep.get("fixtures") or []):
+        if fx.get("id") == "F4":
+            return fx.get("got", "?")
+    return "n/a"
+
+
+class ReportWriter:
+    def __init__(self):
+        self.results_dir = RESULTS_DIR
+        os.makedirs(self.results_dir, exist_ok=True)
+
+    def write_result(self, result):
+        model_id = result.get("model_id", "unknown")
+        timestamp = time.strftime("%Y%m%d_%H%M%S")
+        model_dir = self.results_dir / model_id.replace("/", "_")
+        os.makedirs(model_dir, exist_ok=True)
+        report_file = model_dir / f"{timestamp}.json"
+
+        report = {
+            "report_version": "v0.3.0",
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "model_id": model_id,
+            "status": result.get("status"),
+            "reason": result.get("reason"),
+            "capabilities": result.get("capabilities"),
+            "total_attempts": result.get("total_attempts", 0),
+            "applicable_tasks": result.get("applicable_tasks", 0),
+            "total_pass": result.get("total_pass", 0),
+            "total_partial": result.get("total_partial", 0),
+            "total_fail": result.get("total_fail", 0),
+            "total_error": result.get("total_error", 0),
+            "total_unsupported": result.get("total_unsupported", 0),
+            "success_rate": result.get("success_rate", 0.0),
+            "error_rate": result.get("error_rate", 0.0),
+            "strict_pass": result.get("strict_pass", False),
+            "faithfulness": result.get("faithfulness"),
+            "isolation": (result.get("faithfulness") or {}).get("isolation"),
+            "total_cost": result.get("total_cost", 0.0),
+            "budget_exceeded": result.get("budget_exceeded", False),
+            "category_results": result.get("category_results", []),
+        }
+
+        with open(report_file, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=2)
+        return report_file
+
+    def print_summary(self, result):
+        model_id = result.get("model_id", "unknown")
+        print(f"\n{'='*64}\nОтчёт бенчмарка v0.3: {model_id}\n{'='*64}")
+        if result.get("status") == "ABSENT":
+            print(f"ABSENT: {result.get('reason')}")
+            print(f"{'='*64}\n")
+            return
+        print(f"Статус: {result.get('status')} | strict_pass: {result.get('strict_pass')}")
+        print(f"Задач применимых: {result.get('applicable_tasks', 0)} "
+              f"(unsupported: {result.get('total_unsupported', 0)})")
+        print(f"PASS {result.get('total_pass', 0)} | PARTIAL {result.get('total_partial', 0)} | "
+              f"FAIL {result.get('total_fail', 0)} | ERROR {result.get('total_error', 0)}")
+        print(f"success_rate: {result.get('success_rate', 0.0):.1%} | "
+              f"error_rate: {result.get('error_rate', 0.0):.1%}")
+        f = result.get("faithfulness") or {}
+        print(f"faithfulness: {f.get('verdict', 'n/a')} "
+              f"(fabrications: {f.get('fabrications', 'n/a')})")
+        print(f"cost: {result.get('total_cost', 0.0):.4f}")
+        if result.get("budget_exceeded"):
+            print("БЮДЖЕТ ИСЧЕРПАН")
+        for r in result.get("category_results", []):
+            print(f"  {r.get('category')}/{r.get('tier')}: {r.get('status')} "
+                  f"avg={r.get('avg_score'):.2f} cost={r.get('cost', 0):.5f}")
+        print(f"{'='*64}\n")
+
+    def print_report(self, model_id):
+        latest = self._latest(model_id)
+        if not latest:
+            print(f"Нет отчётов для модели {model_id}")
+            return
+        print(f"\n{'='*64}\nОтчёт бенчмарка v0.3: {model_id}\n"
+              f"Время: {latest.get('timestamp')}\n{'='*64}")
+        if latest.get("status") == "ABSENT":
+            print(f"ABSENT: {latest.get('reason')}")
+        for r in latest.get("category_results", []):
+            print(f"  {r.get('category')}/{r.get('tier')}: {r.get('status')} "
+                  f"avg={r.get('avg_score'):.2f}")
+            for a in r.get("attempts", []):
+                if not a.get("ok"):
+                    print(f"     ! {a.get('status')}: {(a.get('error') or '')[:150]}")
+        print(f"{'='*64}\n")
+
+    STATUS_ONLY = {"ABSENT", "NOT_DECLARED", "GONE", "UNVERIFIED"}
+
+    def clear_status_reports(self, model_id):
+        """Убрать прежние статусные отметки (absent/not_declared/...), чтобы
+        матрица не показывала устаревший статус после смены доступности."""
+        d = self.results_dir / model_id.replace("/", "_")
+        if not d.exists():
+            return 0
+        removed = 0
+        for f in d.glob("*.json"):
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except (OSError, json.JSONDecodeError):
+                continue
+            if data.get("status") in self.STATUS_ONLY and not data.get("category_results"):
+                f.unlink()
+                removed += 1
+        return removed
+
+    def _latest(self, model_id):
+        d = self.results_dir / model_id.replace("/", "_")
+        if not d.exists():
+            return None
+        files = sorted(d.glob("20*.json"))
+        if not files:
+            return None
+        with open(files[-1], encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def write_matrix_from_disk(self, path="matrix.md", source_dir=None):
+        source = Path(source_dir) if source_dir else self.results_dir
+        rows = []
+        for d in sorted(source.iterdir()):
+            if not d.is_dir() or d.name == "sandbox":
+                continue
+            files = sorted(d.glob("20*.json"))
+            if not files:
+                continue
+            with open(files[-1], encoding="utf-8") as fh:
+                rows.append(json.load(fh))
+        return self.write_matrix(rows, path)
+
+    def write_matrix(self, rows, path="matrix.md", source_dir=None):
+        src = str(source_dir or self.results_dir)
+        lines = [
+            "# Матрица бенчей v0.3",
+            "",
+            f"<!-- АВТОГЕНЕРАЦИЯ: tools/bench/runner.py matrix; источник отчётов: {src} -->",
+            "",
+            "| модель | квота | статус | задач | strict | success | partial | error | unsup | faithfulness | F4 | cost |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        ]
+        for r in rows:
+            f = r.get("faithfulness") or {}
+            lines.append(
+                f"| {r.get('model_id')} | {_quota(r.get('model_id'))} | {r.get('status', '?')} | "
+                f"{r.get('applicable_tasks', 0)}/{len(r.get('category_results', []))} | "
+                f"{r.get('strict_pass')} | {r.get('success_rate', 0.0):.1%} | "
+                f"{r.get('total_partial', 0)} | {r.get('total_error', 0)} | "
+                f"{r.get('total_unsupported', 0)} | {f.get('verdict', 'n/a')} | "
+                f"{_f4(f)} | {r.get('total_cost', 0.0):.4f} |")
+        p = self.results_dir / path
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        return p
