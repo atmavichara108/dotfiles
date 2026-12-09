@@ -37,6 +37,18 @@ SKILL_LAYERS = [
 # Решение ЦУ (cu-lab-four-vars-1209-answer): описания скиллов должны различаться
 # в начале; длинный общий префикс = неразличимость на входе.
 DESC_PREFIX_MAX = 20
+# База разрешения путей для скиллов (урок EX-06): без объявленной базы проверка
+# ссылок даёт ложные FAIL — 11 из 11.
+REPO = os.path.join(HOME, "dotfiles")
+VAULT = os.path.join(HOME, "Projects/OpenCode-Vault")
+SSA = os.path.join(HOME, "Projects/SSA/control")
+SKILL_PATH_BASES = {
+    # глобальные скиллы ссылаются и на волт (01-Reference, 04-Memory), и на код;
+    # `plugins/...` живёт в opencode-global/.config/opencode.
+    "global": [REPO, VAULT, SSA, os.path.join(REPO, "opencode-global/.config/opencode")],
+    "dotfiles": [REPO, VAULT, os.path.join(REPO, "opencode-global/.config/opencode")],
+}
+PATH_FILE_RE = __import__("re").compile(r"[A-Za-z0-9_./~-]+\.(?:md|py|ts|js|json|sh)\b")
 GOALS_DIR = os.path.join(HOME, ".local/state/opencode/goals")
 # Агрегат Р-039 живёт рядом с каталогом целей, а не внутри него: без него
 # проверка давала бы ложную гарантию «покрыты все цели» (УАС, 08.12).
@@ -277,6 +289,12 @@ def check_layers():
         else "совпадающий префикс: " + ", ".join(
             f"{a}/{b} ({n})" for _, a, b, n in dviol[:4]))
 
+    # ссылки в скиллах — только с объявленной базой (EX-06)
+    pviol = skill_path_violations(SKILL_LAYERS)
+    add(not pviol, "ссылки в скиллах разрешаются в своей базе",
+        f"проверены пути в {len(SKILL_LAYERS)} слоях, все найдены" if not pviol
+        else "не найдено: " + "; ".join(pviol[:4]))
+
     # канон
     if os.path.exists(GLOBAL_AGENTS):
         text = open(GLOBAL_AGENTS, encoding="utf-8").read()
@@ -361,6 +379,48 @@ def desc_prefix_violations(layers):
                 n = common_prefix_len(skills[a], skills[b])
                 if n > DESC_PREFIX_MAX:
                     out.append((layer, a, b, n))
+    return out
+
+
+def repo_has(base, relpath):
+    """Файл есть в дереве репозитория ИЛИ в его origin/main (worktree может отставать)."""
+    if os.path.exists(os.path.join(base, relpath)):
+        return True
+    if not os.path.isdir(os.path.join(base, ".git")) and not os.path.isfile(os.path.join(base, ".git")):
+        return False
+    r = subprocess.run(["git", "-C", base, "cat-file", "-e", f"origin/main:{relpath}"],
+                       capture_output=True)
+    return r.returncode == 0
+
+
+def skill_path_violations(layers):
+    """Ссылки на файлы из текстов скиллов, которые не разрешаются в своей базе."""
+    out = []
+    for layer, directory in layers:
+        bases = SKILL_PATH_BASES.get(layer, [REPO])
+        if not os.path.isdir(directory):
+            continue
+        for name in sorted(os.listdir(directory)):
+            f = os.path.join(directory, name, "SKILL.md")
+            try:
+                text = open(f, encoding="utf-8").read()
+            except OSError:
+                continue
+            for token in set(PATH_FILE_RE.findall(text)):
+                if any(ch in token for ch in "<>{}$*") or token.startswith("http"):
+                    continue  # плейсхолдеры/шаблоны/URL — не проверяем
+                if "/" not in token and not token.startswith(("~", "/")):
+                    continue  # голое имя файла — понятие, не путь
+                cands = [os.path.expanduser(token)] if token.startswith(("~", "/")) else []
+                cands += [os.path.join(b, token) for b in bases]
+                found = any(os.path.exists(c) for c in cands)
+                if not found:
+                    for b in bases:
+                        if repo_has(b, token):
+                            found = True
+                            break
+                if not found:
+                    out.append(f"{layer}/{name}: {token}")
     return out
 
 
