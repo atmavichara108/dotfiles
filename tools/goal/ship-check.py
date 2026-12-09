@@ -154,9 +154,20 @@ def check_tool():
             "записан с источником" if rc == 0 else out[:60])
 
         rc2, out2 = s("item", "ls")
-        add("classifier_model" in out2 or "класс:" in out2 or "nemotron-3-nano" in out2,
-            "атрибуция classifier_model",
-            "видно, кто дал класс" if "nemotron" in out2 or "класс:" in out2 else out2[:80])
+        # Р-Д-092: имя модели классификатора живёт в таблице Ротатора. Проверяем
+        # два свойства: (1) без явной модели хардкода нет, источник виден;
+        # (2) с --classifier-model запись сохраняется.
+        named = ("classifier" in out2 or "от Ротатора" in out2)
+        hardcoded = "nemotron" in out2
+        s("item", "tier", "i2", "--tier", "reason", "--source", "classifier",
+          "--classifier-model", "p/expl")
+        rc3, out3 = s("item", "ls")
+        explicit_ok = "expl" in out3  # ls печатает короткое имя модели
+        add(named and explicit_ok and not hardcoded, "атрибуция classifier_model",
+            "источник виден, имя модели не хардкодится, явная модель сохраняется"
+            if named and explicit_ok and not hardcoded
+            else ("хардкод модели — нарушение Р-Д-092" if hardcoded
+                  else f"named={named} explicit={explicit_ok}: {out2[:60]}"))
 
         rc, out = s("item", "add", "большой контекст", "--tier", "reason",
                     "--context-heavy", "--min-context", "131072", "--no-vision")
