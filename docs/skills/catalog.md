@@ -1,6 +1,6 @@
 # Каталог скиллов Корабля
 
-Синтез: 2026-12-09T16:46. Источник: `docs/skills/catalog.json` (генерируется `tools/skills/catalog.py`, руками не править).
+Синтез: 2026-12-09T17:21. Источник: `docs/skills/catalog.json` (генерируется `tools/skills/catalog.py`, руками не править).
 
 > **Держатель каталога:** Spellmaster (кафедра заклинаний).
 > **Инфраструктура:** ИЦ — генерация, проверка видимости (`ship-check`), исполнение правок.
@@ -27,10 +27,10 @@
 | dotfiles | `code-over-doc` | Канон против факта (Р-121) — если документация (включая AGENTS.md и любой канон) противоречит сущест | `b21691dd2462` | 2488 | c1549eb 2026-11-08 |
 | dotfiles | `goal` | Указатель на канон цели — скилл goal-loop в общем слое (~/.config/opencode/skills/goal-loop/SKILL.md | `e2b7e2f9d5c4` | 1981 | 648bc03 2026-12-08 |
 | dotfiles | `letters-communication` | Письма-коммуникации Корабля — формат письма по Р-090, линт-гейт перед отправкой (lint_letter.py), до | `f961eab8b733` | 2614 | a9e952d 2026-11-08 |
-| dotfiles | `parallel-coordination` | Координация параллельных сессий Корабля — почта (ship-mail), ожидания (waits), сбой-захват (bugfix-c | `cbd4e4039909` | 4389 | 648bc03 2026-12-08 |
-| dotfiles | `parallel-sessions` | Координация параллельных сессий — peer-registry адресация, tree-hygiene чужие правки через tree-cop, | `d873ada12c55` | 2106 | e38b642 2026-11-11 |
-| dotfiles | `spec-driven-dev` | Разработка по спекам — спецификация → приёмка → вердиктор. Каждая реализация идёт от утверждённой сп | `542e7e126eb9` | 4181 | 04e520d 2026-12-08 |
-| dotfiles | `spec-first` | Разработка по спекам — /spec канон, spec-home резолв, BLOCKED без fallback. Использовать при любой п | `0b8eac6bde7d` | 1721 | e38b642 2026-11-11 |
+| dotfiles | `parallel-coordination` | Держать общий такт работы — почта (ship-mail), ожидания (waits), сбой-захват (bugfix-capture), флеш- | `14d8eeb6c2e8` | 4375 | 648bc03 2026-12-08 |
+| dotfiles | `parallel-sessions` | Развести сессии по адресам — peer-registry адресация, tree-hygiene чужие правки через tree-cop, авто | `e32bb327ea9e` | 2101 | e38b642 2026-11-11 |
+| dotfiles | `spec-driven-dev` | Вести реализацию от спеки — спецификация → приёмка → вердиктор. Каждая реализация идёт от утверждённ | `25343991361c` | 4186 | 04e520d 2026-12-08 |
+| dotfiles | `spec-first` | Найти спеку перед работой — /spec канон, spec-home резолв, BLOCKED без fallback. Использовать при лю | `7c6743b9cff8` | 1726 | e38b642 2026-11-11 |
 | dotfiles | `tree-hygiene` | Чистое рабочее дерево при параллельной работе в dotfiles — одна task-ветка = один сюжет, до смены ве | `fe8b7ea098fd` | 2589 | be60b60 2026-09-30 |
 | dotfiles | `waits-registry` | Реестр ожиданий Корабля — waits.py (add/done/list/overdue/ping), TTL, пинки, дедлайны, пришивка писе | `2f74012e7375` | 2749 | a9e952d 2026-11-08 |
 | vault | `capability-routing` | Scoped routing guidance for named capabilities. | `e20941915a81` | 3895 | — |
