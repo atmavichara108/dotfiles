@@ -88,7 +88,10 @@ def check_tool():
     if not os.path.exists(GOAL):
         add(False, "инструмент", f"нет {GOAL}")
         return
-    sid = "ses_shipcheck_tmp"
+    # Уникальный sid и slug: параллельный запуск (я и другой агент) не должен
+    # затирать чужую временную цель — иначе проверка мигает ложными FAIL.
+    import uuid as _uuid
+    sid = f"ses_shipcheck_{os.getpid()}_{_uuid.uuid4().hex[:6]}"
     path = os.path.join(HOME, ".local/state/opencode/goals", f"{sid}.json")
     if os.path.exists(path):
         os.unlink(path)
@@ -108,7 +111,7 @@ def check_tool():
         add(rc == 0, "инструмент: взять в работу", "start" if rc == 0 else out.strip()[:60])
 
         # гонка возможна только в ОБЩЕЙ цели: у сессий разные файлы целей
-        slug = "shipcheck-race"
+        slug = f"shipcheck-race-{os.getpid()}"
         s("share", slug, "--objective", "ship-check: гонка")
         run(["item", "add", "общий пункт", "--slug", slug, "--session", sid])
         run(["item", "start", "i1", "--slug", slug, "--session", sid])
@@ -307,9 +310,9 @@ def check_layers():
 
     # скилл на диске обязан быть в git (ЦУ 09.12: tg «не в git» при устаревшем HEAD)
     ut = untracked_skills()
-    add(not ut, "скиллы на диске закоммичены (origin/main)",
+    add(not ut, "скиллы на диске закоммичены (origin своей ветки)",
         "все найдены в своих репозиториях" if not ut
-        else "нет в origin/main: " + ", ".join(ut[:5]))
+        else "нет в origin: " + ", ".join(ut[:5]))
 
     # канон
     if os.path.exists(GLOBAL_AGENTS):
@@ -398,13 +401,29 @@ def desc_prefix_violations(layers):
     return out
 
 
+def default_branch(base):
+    """Ветка по умолчанию в origin репозитория (у Ekstasis — master)."""
+    r = subprocess.run(["git", "-C", base, "symbolic-ref", "--short",
+                        "refs/remotes/origin/HEAD"], capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip():
+        ref = r.stdout.strip()
+        return ref.split("/", 1)[1] if "/" in ref else ref
+    for cand in ("main", "master"):
+        chk = subprocess.run(["git", "-C", base, "rev-parse", "--verify", f"origin/{cand}"],
+                             capture_output=True)
+        if chk.returncode == 0:
+            return cand
+    return None
+
+
 def repo_has(base, relpath):
-    """Файл есть в дереве репозитория ИЛИ в его origin/main (worktree может отставать)."""
-    if os.path.exists(os.path.join(base, relpath)):
-        return True
-    if not os.path.isdir(os.path.join(base, ".git")) and not os.path.isfile(os.path.join(base, ".git")):
+    """Файл есть в origin/<ветка по умолчанию> репозитория (worktree — не доказательство)."""
+    if not (os.path.isdir(os.path.join(base, ".git")) or os.path.isfile(os.path.join(base, ".git"))):
         return False
-    r = subprocess.run(["git", "-C", base, "cat-file", "-e", f"origin/main:{relpath}"],
+    branch = default_branch(base)
+    if not branch:
+        return False
+    r = subprocess.run(["git", "-C", base, "cat-file", "-e", f"origin/{branch}:{relpath}"],
                        capture_output=True)
     return r.returncode == 0
 
@@ -446,12 +465,15 @@ def untracked_skills():
     for layer, directory, repo, prefix in SKILL_REPOS:
         if not os.path.isdir(directory):
             continue
+        if not (os.path.isdir(os.path.join(repo, ".git"))
+                or os.path.isfile(os.path.join(repo, ".git"))):
+            out.append(f"{layer}: база не объявлена ({repo})")
+            continue
         for name in sorted(os.listdir(directory)):
             if not os.path.exists(os.path.join(directory, name, "SKILL.md")):
                 continue
             rel = f"{prefix}/{name}/SKILL.md"
-            if os.path.exists(os.path.join(repo, rel)):
-                continue
+            # только origin своей ветки: наличие в worktree durability не доказывает
             if repo_has(repo, rel):
                 continue
             out.append(f"{layer}/{name}")
