@@ -540,6 +540,14 @@ def main():
               f"дата={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} | "
               f"песочница={sandbox} | проверок={len(rows)}")
         print("входы: " + " | ".join(ih))
+        try:
+            shared_now = sorted(n for n in os.listdir(GOALS_DIR)
+                                if n.startswith("goal-") and n.endswith(".json"))
+            tmp_now = [n for n in os.listdir(GOALS_DIR) if n.endswith(".tmp")]
+        except OSError:
+            shared_now, tmp_now = [], []
+        print(f"песочница: общих целей={len(shared_now)} "
+              f"{shared_now if shared_now else ''} | tmp-файлов={len(tmp_now)}")
         for r in rows:
             print(f"  {'PASS' if r['ok'] else 'FAIL'}  {r['area']:<44} {r['detail']}")
         print("═" * 78)
