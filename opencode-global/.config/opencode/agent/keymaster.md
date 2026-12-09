@@ -1,7 +1,7 @@
 ---
 description: "Ротатор моделей (Keymaster) — primary линии Ротатора (спец-отдел УАС): пробы провайдеров, ротация и failover, квоты, две шкалы телеметрии (probe + incidents). Здоровье моделей контура."
 mode: primary
-model: newapi/free-general
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.1
 steps: 50
 permission:
