@@ -1,7 +1,7 @@
 ---
 description: "Институт Передовых Технологий (Institute) — primary ведомства исследований: read-research по sourced evidence, карты сырья, варианты архитектур с гейтами. Не канонизирует и не внедряет."
 mode: primary
-model: newapi/free-general
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.3
 steps: 60
 permission:
