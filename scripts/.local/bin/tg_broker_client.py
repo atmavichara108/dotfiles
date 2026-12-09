@@ -30,7 +30,13 @@ def available():
         return False
 
 
+# Долгие операции (скачивание крупных файлов на хост) не укладываются в 60 с:
+# без этого клиент рвёт соединение, а брокер продолжает качать «в пустоту».
+LONG_OPS = {"download_to": 1800}
+
+
 def call(op, timeout=60, **kwargs):
+    timeout = max(timeout, LONG_OPS.get(op, 0))
     path = sock_path()
     if not os.path.exists(path):
         raise RuntimeError(
