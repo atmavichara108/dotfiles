@@ -263,6 +263,15 @@ def run_model(model_id, tasks, k=3, cost_guard=None, with_faithfulness=True):
         if budget_hit:
             break
 
+    faith = None
+    applicable = len(all_results) - sum(1 for r in all_results
+                                        if r["status"] == "UNSUPPORTED")
+    if with_faithfulness and applicable and not budget_hit:
+        faith = run_fixtures(model_id)
+        if faith:
+            total_cost += float(faith.get("cost") or 0.0)
+            if cost_guard:
+                cost_guard.add_cost(float(faith.get("cost") or 0.0))
     return _aggregate(all_results, k, total_cost, model_id, caps,
                       budget_hit, faith)
 
