@@ -513,13 +513,14 @@ def cmd_item_tier(a):
         it["tier_source"] = src
         # Атрибуция классификатора: при смене nano → локальный deepseek видно,
         # какая модель дала класс (решение Ротатора 08.12).
+        # Имя модели классификатора живёт в таблице решений Ротатора (Р-Д-092):
+        # здесь записываем его только если передали явно (--classifier-model).
         cm = (getattr(a, "classifier_model", "") or "").strip()
-        if src == "classifier":
-            it["classifier_model"] = cm or CLASSIFIER
-        else:
-            it["classifier_model"] = ""
+        it["classifier_model"] = cm if src == "classifier" else ""
         it["updated_at"] = _now_s()
-        extra = f", классификатор {it['classifier_model']}" if it.get("classifier_model") else ""
+        extra = (f", классификатор {it['classifier_model']}"
+                 if it.get("classifier_model")
+                 else (", классификатор Ротатора" if src == "classifier" else ""))
         return f"ITEM {it['id']} → tier {tier} (записано, источник {src}{extra}): {it.get('text')}"
     return _mutate(a, fn)
 
@@ -575,6 +576,9 @@ def cmd_item_ls(a):
             line += f"  [{it['tier']}]"
         if it.get("classifier_model"):
             line += f" (класс: {it['classifier_model'].split('/')[-1]})"
+        elif it.get("tier_source") == "classifier":
+            # Р-Д-092: имя модели не хардкодим, но источник класса виден
+            line += " (класс: от Ротатора)"
         if it.get("min_context"):
             line += f" min_ctx={it['min_context']}"
         if it.get("no_vision"):
@@ -585,15 +589,13 @@ def cmd_item_ls(a):
     print(f"  прогресс: {_progress_line(items)}")
 
 
-CLASSIFIER = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
-
-
 def _print_requirement(it):
     """Требование пункта к модели — для Ротатора, а не выбор модели циклом.
     tier не задан → класс определяет служебный классификатор Ротатора (§16)."""
     if not it.get("tier"):
         print("  требование к модели: tier НЕ ЗАДАН")
-        print(f"  класс определяет классификатор Ротатора: {CLASSIFIER} (класс, не модель)")
+        print("  класс определяет классификатор Ротатора "
+              "(конкретная модель — из его таблицы решений, здесь не фиксируется)")
         print(f"  после ответа записать: goal.py item tier {it.get('id')} "
               f"--tier <{'|'.join(TIERS)}> --source classifier")
         return
