@@ -1,0 +1,295 @@
+{
+  "generated": "2026-12-09T14:37",
+  "skills": [
+    {
+      "layer": "global",
+      "name": "goal-loop",
+      "dir": "goal-loop",
+      "path": "~/.config/opencode/skills/goal-loop/SKILL.md",
+      "size": 4730,
+      "sha256_12": "c91339332c44",
+      "description": "Работа пунктами по цели — обязательный протокол для любой задачи от трёх шагов, длинной работы, общей работы нескольких сессий и продолжения после паузы, обрыва ходов или смены модели. Цель = чек-лист",
+      "scope": "общий слой: все агенты, любой проект"
+    },
+    {
+      "layer": "global",
+      "name": "tsu-comms",
+      "dir": "tsu-comms",
+      "path": "~/.config/opencode/skills/tsu-comms/SKILL.md",
+      "size": 1799,
+      "sha256_12": "74ce17e295d4",
+      "description": "Сверхнавык ЦУ №2 «Коммуникация/отладка» — мандат ведомству, калибровка адресов, диагностика канала peer-comms. Использовать при «поставь задачу ведомству», «напиши ИЦ», «канал не работает», «почини до",
+      "scope": "общий слой: все агенты, любой проект"
+    },
+    {
+      "layer": "global",
+      "name": "tsu-coordination",
+      "dir": "tsu-coordination",
+      "path": "~/.config/opencode/skills/tsu-coordination/SKILL.md",
+      "size": 1962,
+      "sha256_12": "1f2061e6e53a",
+      "description": "Сверхнавык ЦУ №5 «Координация сложносоставных действий 3+ ведомств» — мультиведомственные контуры: распределение ролей, параллельные постановки, стыки, сведение evidence, общий вердикт. Использовать п",
+      "scope": "общий слой: все агенты, любой проект"
+    },
+    {
+      "layer": "global",
+      "name": "tsu-ministry",
+      "dir": "tsu-ministry",
+      "path": "~/.config/opencode/skills/tsu-ministry/SKILL.md",
+      "size": 1813,
+      "sha256_12": "84fb685c5f03",
+      "description": "Сверхнавык ЦУ №4 «Модернизация и создание ведомств» — калибровка ведомств/отделов/переездов по модели 6 шагов (repo-корень, конвенции, канал, память, реестры, смоук), варианты A/B/C. Использовать при ",
+      "scope": "общий слой: все агенты, любой проект"
+    },
+    {
+      "layer": "global",
+      "name": "tsu-status",
+      "dir": "tsu-status",
+      "path": "~/.config/opencode/skills/tsu-status/SKILL.md",
+      "size": 838,
+      "sha256_12": "e2a99da3321b",
+      "description": "Сверхнавык ЦУ №1 «Статус» — сводка живых линий Корабля: что работает, что ждёт слова владельца, блокеры, закрыто с evidence. Использовать при просьбах «дай статус», «что происходит», «сводка по корабл",
+      "scope": "общий слой: все агенты, любой проект"
+    },
+    {
+      "layer": "global",
+      "name": "tsu-synthesis",
+      "dir": "tsu-synthesis",
+      "path": "~/.config/opencode/skills/tsu-synthesis/SKILL.md",
+      "size": 2076,
+      "sha256_12": "8224e9084e03",
+      "description": "Сверхнавык ЦУ №3 «Сведение + реестр решений + конфликты» — канонизация слов владельца, ведение реестра решений, разрешение конфликтов канона и приёмка пакетов. Использовать при «зафиксируй моё слово»,",
+      "scope": "общий слой: все агенты, любой проект"
+    },
+    {
+      "layer": "dotfiles",
+      "name": "code-over-doc",
+      "dir": "code-over-doc",
+      "path": ".opencode/skills/code-over-doc/SKILL.md",
+      "size": 2488,
+      "sha256_12": "b21691dd2462",
+      "description": "Канон против факта (Р-121) — если документация (включая AGENTS.md и любой канон) противоречит существующему коду или факту на диске, следовать соглашениям кода, а в финальном ответе указать КАЖДОЕ най",
+      "scope": "проект dotfiles"
+    },
+    {
+      "layer": "dotfiles",
+      "name": "goal",
+      "dir": "goal",
+      "path": ".opencode/skills/goal/SKILL.md",
+      "size": 5612,
+      "sha256_12": "652680485596",
+      "description": "Автономное доведение задачи до результата через /goal в OpenCode 2.2.1+. Режим одной цели: objective (дословно) + criteria (проверяемые) + kill (останов) + wip (один активный). Сессия работает до тех ",
+      "scope": "проект dotfiles"
+    },
+    {
+      "layer": "dotfiles",
+      "name": "letters-communication",
+      "dir": "letters-communication",
+      "path": ".opencode/skills/letters-communication/SKILL.md",
+      "size": 2614,
+      "sha256_12": "f961eab8b733",
+      "description": "Письма-коммуникации Корабля — формат письма по Р-090, линт-гейт перед отправкой (lint_letter.py), доставка через ship-mail с адресацией по peer-registry. Использовать при любой отправке письма между с",
+      "scope": "проект dotfiles"
+    },
+    {
+      "layer": "dotfiles",
+      "name": "parallel-coordination",
+      "dir": "parallel-coordination",
+      "path": ".opencode/skills/parallel-coordination/SKILL.md",
+      "size": 4389,
+      "sha256_12": "cbd4e4039909",
+      "description": "Координация параллельных сессий Корабля — почта (ship-mail), ожидания (waits), сбой-захват (bugfix-capture), флеш-запись (persist). Один ход — одна точка входа; каждый ход начинается с чтения почты и ",
+      "scope": "проект dotfiles"
+    },
+    {
+      "layer": "dotfiles",
+      "name": "parallel-sessions",
+      "dir": "parallel-sessions",
+      "path": ".opencode/skills/parallel-sessions/SKILL.md",
+      "size": 2106,
+      "sha256_12": "d873ada12c55",
+      "description": "Координация параллельных сессий — peer-registry адресация, tree-hygiene чужие правки через tree-cop, автоповещение о завершении, письма с продолжением. Использовать при работе в нескольких сессиях Кор",
+      "scope": "проект dotfiles"
+    },
+    {
+      "layer": "dotfiles",
+      "name": "spec-driven-dev",
+      "dir": "spec-driven-dev",
+      "path": ".opencode/skills/spec-driven-dev/SKILL.md",
+      "size": 4181,
+      "sha256_12": "542e7e126eb9",
+      "description": "Разработка по спекам — спецификация → приёмка → вердиктор. Каждая реализация идёт от утверждённой спеки в docs/specs/ проекта; правка вне спеки запрещена без её обновления; приёмка — только через вери",
+      "scope": "проект dotfiles"
+    },
+    {
+      "layer": "dotfiles",
+      "name": "spec-first",
+      "dir": "spec-first",
+      "path": ".opencode/skills/spec-first/SKILL.md",
+      "size": 1721,
+      "sha256_12": "0b8eac6bde7d",
+      "description": "Разработка по спекам — /spec канон, spec-home резолв, BLOCKED без fallback. Использовать при любой постановке/правке, требующей спеки, и при работе со спек-файлами.",
+      "scope": "проект dotfiles"
+    },
+    {
+      "layer": "dotfiles",
+      "name": "tree-hygiene",
+      "dir": "tree-hygiene",
+      "path": ".opencode/skills/tree-hygiene/SKILL.md",
+      "size": 2589,
+      "sha256_12": "fe8b7ea098fd",
+      "description": "Чистое рабочее дерево при параллельной работе в dotfiles — одна task-ветка = один сюжет, до смены ветки/контекста дерево чистое. Использовать при любой git-работе в этом репо.",
+      "scope": "проект dotfiles"
+    },
+    {
+      "layer": "dotfiles",
+      "name": "waits-registry",
+      "dir": "waits-registry",
+      "path": ".opencode/skills/waits-registry/SKILL.md",
+      "size": 2749,
+      "sha256_12": "2f74012e7375",
+      "description": "Реестр ожиданий Корабля — waits.py (add/done/list/overdue/ping), TTL, пинки, дедлайны, пришивка писем. Ни одно открытое ожидание не застаивается — просрочка это пинок, дедлайн в what. Использовать при",
+      "scope": "проект dotfiles"
+    },
+    {
+      "layer": "vault",
+      "name": "capability-routing",
+      "dir": "capability-routing",
+      "path": "~/Projects/OpenCode-Vault/.opencode/skills/capability-routing/SKILL.md",
+      "size": 3895,
+      "sha256_12": "e20941915a81",
+      "description": "Scoped routing guidance for named capabilities.",
+      "scope": "проект волт"
+    },
+    {
+      "layer": "vault",
+      "name": "capture",
+      "dir": "capture",
+      "path": "~/Projects/OpenCode-Vault/.opencode/skills/capture/SKILL.md",
+      "size": 6834,
+      "sha256_12": "fa6e30eb10d6",
+      "description": "Извлечение постов из Telegram-группы @inbox_tools по теме и их классификация. Использовать когда пользователь просит \"достань посты\", \"вытащи из группы\", \"покажи что нового в теме X\", \"заскрапи Telegr",
+      "scope": "проект волт"
+    },
+    {
+      "layer": "vault",
+      "name": "decision-queue",
+      "dir": "decision-queue",
+      "path": "~/Projects/OpenCode-Vault/.opencode/skills/decision-queue/SKILL.md",
+      "size": 4289,
+      "sha256_12": "939c02cd2c87",
+      "description": "\"Decision queue management: create, list, resolve dilemma cards. Use when permission blocked, UNROUTABLE, acceptance gate, or user asks \\\"/decisions\\\".\"",
+      "scope": "проект волт"
+    },
+    {
+      "layer": "vault",
+      "name": "spec-write-routing",
+      "dir": "spec-write-routing",
+      "path": "~/Projects/OpenCode-Vault/.opencode/skills/spec-write-routing/SKILL.md",
+      "size": 1201,
+      "sha256_12": "4cb51248d2ba",
+      "description": "Use when the user asks to write or create an execution spec for a named project; route the file to that project's spec-home, never to Vault docs/specs unless the project is vault.",
+      "scope": "проект волт"
+    },
+    {
+      "layer": "ssa",
+      "name": "bootstrap-assess",
+      "dir": "bootstrap-assess",
+      "path": "~/Projects/SSA/control/.opencode/skills/bootstrap-assess/SKILL.md",
+      "size": 551,
+      "sha256_12": "0f4f09c910e4",
+      "description": "Оценка reuse при заводе нового продукта — что переиспользуется из module-registry. Только анализ и предложение, без создания кода.",
+      "scope": "проект SSA"
+    },
+    {
+      "layer": "ssa",
+      "name": "cross-status",
+      "dir": "cross-status",
+      "path": "~/Projects/SSA/control/.opencode/skills/cross-status/SKILL.md",
+      "size": 518,
+      "sha256_12": "b6e37332a823",
+      "description": "Кросс-продуктовый свод — статусы, роадмап, задачи, решения, проблемы, техдолг. Читает product-репо только на уровне docs/статусов.",
+      "scope": "проект SSA"
+    },
+    {
+      "layer": "ssa",
+      "name": "module-registry",
+      "dir": "module-registry",
+      "path": "~/Projects/SSA/control/.opencode/skills/module-registry/SKILL.md",
+      "size": 455,
+      "sha256_12": "fdec3ce45268",
+      "description": "Реестр переиспользуемых модулей и версий их схем. Использовать при оценке reuse и контроле версий контрактов.",
+      "scope": "проект SSA"
+    },
+    {
+      "layer": "ssa",
+      "name": "portfolio-registry",
+      "dir": "portfolio-registry",
+      "path": "~/Projects/SSA/control/.opencode/skills/portfolio-registry/SKILL.md",
+      "size": 593,
+      "sha256_12": "745f009f512a",
+      "description": "Читать и обновлять реестр портфеля SSA — какие продукты, где repo, где spec-home. Использовать при любом вопросе о составе портфеля.",
+      "scope": "проект SSA"
+    },
+    {
+      "layer": "ekstasis",
+      "name": "literary-workflow",
+      "dir": "literary-workflow",
+      "path": "~/Projects/Ekstasis/.opencode/skills/literary-workflow/SKILL.md",
+      "size": 2259,
+      "sha256_12": "beafca21d57f",
+      "description": "Детерминированный workflow Ekstasis: когда куратор сохраняет отчёт чтеца или критика, применяет отмеченные правки из тетради или получает каноническое имя файла отчёта.",
+      "scope": "проект Ekstasis"
+    }
+  ],
+  "dead_copies": [
+    {
+      "project": "dotfiles-tasks",
+      "name": "tree-hygiene",
+      "path": "~/Projects/dotfiles-tasks/agents-a-20261020/.opencode/skills/tree-hygiene/SKILL.md",
+      "sha256_12": "fe8b7ea098fd"
+    },
+    {
+      "project": "dotfiles-tasks",
+      "name": "tree-hygiene",
+      "path": "~/Projects/dotfiles-tasks/agents-a-fix-20261020/.opencode/skills/tree-hygiene/SKILL.md",
+      "sha256_12": "fe8b7ea098fd"
+    },
+    {
+      "project": "dotfiles-tasks",
+      "name": "tree-hygiene",
+      "path": "~/Projects/dotfiles-tasks/i53-lineage-20261016/.opencode/skills/tree-hygiene/SKILL.md",
+      "sha256_12": "fe8b7ea098fd"
+    },
+    {
+      "project": "dotfiles-tasks",
+      "name": "goal",
+      "path": "~/Projects/dotfiles-tasks/mcode-launcher-20261101/.opencode/skills/goal/SKILL.md",
+      "sha256_12": "939c985af7cc"
+    },
+    {
+      "project": "dotfiles-tasks",
+      "name": "tree-hygiene",
+      "path": "~/Projects/dotfiles-tasks/mcode-launcher-20261101/.opencode/skills/tree-hygiene/SKILL.md",
+      "sha256_12": "fe8b7ea098fd"
+    },
+    {
+      "project": "dotfiles-tasks",
+      "name": "tree-hygiene",
+      "path": "~/Projects/dotfiles-tasks/obsidian-servant-20261021/.opencode/skills/tree-hygiene/SKILL.md",
+      "sha256_12": "fe8b7ea098fd"
+    },
+    {
+      "project": "dotfiles-tasks",
+      "name": "tree-hygiene",
+      "path": "~/Projects/dotfiles-tasks/rudr-a2-20261021/.opencode/skills/tree-hygiene/SKILL.md",
+      "sha256_12": "fe8b7ea098fd"
+    },
+    {
+      "project": "dotfiles-tasks",
+      "name": "tree-hygiene",
+      "path": "~/Projects/dotfiles-tasks/todo-exp-20261020/.opencode/skills/tree-hygiene/SKILL.md",
+      "sha256_12": "fe8b7ea098fd"
+    }
+  ]
+}
