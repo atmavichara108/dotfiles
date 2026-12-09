@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 
 HOME = os.path.expanduser("~")
@@ -519,7 +520,12 @@ def main():
         print(json.dumps({"rows": rows, "ok": not bad}, ensure_ascii=False, indent=2))
     else:
         print("═" * 78)
-        print(f"песочница целей: {sandbox} (удаляется после прогона)")
+        base_rev = subprocess.run(["git", "-C", os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__)))), "rev-parse", "--short",
+            "origin/main"], capture_output=True, text=True).stdout.strip() or "?"
+        print(f"паспорт: база origin/main={base_rev} | "
+              f"дата={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} | "
+              f"песочница={sandbox} | проверок={len(rows)}")
         for r in rows:
             print(f"  {'PASS' if r['ok'] else 'FAIL'}  {r['area']:<44} {r['detail']}")
         print("═" * 78)
