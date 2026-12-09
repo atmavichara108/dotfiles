@@ -3,7 +3,7 @@ description: Единственный primary продуктового Цеха 
 mode: primary
 source: control
 # schema-version: 1
-model: newapi/free-code
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.2
 steps: 40
 permission:
