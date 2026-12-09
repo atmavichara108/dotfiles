@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-09T16:46",
+  "generated": "2026-12-09T17:21",
   "skills": [
     {
       "layer": "global",
@@ -116,9 +116,9 @@
       "name": "parallel-coordination",
       "dir": "parallel-coordination",
       "path": ".opencode/skills/parallel-coordination/SKILL.md",
-      "size": 4389,
-      "sha256_12": "cbd4e4039909",
-      "description": "Координация параллельных сессий Корабля — почта (ship-mail), ожидания (waits), сбой-захват (bugfix-capture), флеш-запись (persist). Один ход — одна точка входа; каждый ход начинается с чтения почты и ",
+      "size": 4375,
+      "sha256_12": "14d8eeb6c2e8",
+      "description": "Держать общий такт работы — почта (ship-mail), ожидания (waits), сбой-захват (bugfix-capture), флеш-запись (persist). Один ход — одна точка входа; каждый ход начинается с чтения почты и ожиданий; откр",
       "scope": "проект dotfiles",
       "last_commit": "648bc03 2026-12-08"
     },
@@ -127,9 +127,9 @@
       "name": "parallel-sessions",
       "dir": "parallel-sessions",
       "path": ".opencode/skills/parallel-sessions/SKILL.md",
-      "size": 2106,
-      "sha256_12": "d873ada12c55",
-      "description": "Координация параллельных сессий — peer-registry адресация, tree-hygiene чужие правки через tree-cop, автоповещение о завершении, письма с продолжением. Использовать при работе в нескольких сессиях Кор",
+      "size": 2101,
+      "sha256_12": "e32bb327ea9e",
+      "description": "Развести сессии по адресам — peer-registry адресация, tree-hygiene чужие правки через tree-cop, автоповещение о завершении, письма с продолжением. Использовать при работе в нескольких сессиях Корабля ",
       "scope": "проект dotfiles",
       "last_commit": "e38b642 2026-11-11"
     },
@@ -138,9 +138,9 @@
       "name": "spec-driven-dev",
       "dir": "spec-driven-dev",
       "path": ".opencode/skills/spec-driven-dev/SKILL.md",
-      "size": 4181,
-      "sha256_12": "542e7e126eb9",
-      "description": "Разработка по спекам — спецификация → приёмка → вердиктор. Каждая реализация идёт от утверждённой спеки в docs/specs/ проекта; правка вне спеки запрещена без её обновления; приёмка — только через вери",
+      "size": 4186,
+      "sha256_12": "25343991361c",
+      "description": "Вести реализацию от спеки — спецификация → приёмка → вердиктор. Каждая реализация идёт от утверждённой спеки в docs/specs/ проекта; правка вне спеки запрещена без её обновления; приёмка — только через",
       "scope": "проект dotfiles",
       "last_commit": "04e520d 2026-12-08"
     },
@@ -149,9 +149,9 @@
       "name": "spec-first",
       "dir": "spec-first",
       "path": ".opencode/skills/spec-first/SKILL.md",
-      "size": 1721,
-      "sha256_12": "0b8eac6bde7d",
-      "description": "Разработка по спекам — /spec канон, spec-home резолв, BLOCKED без fallback. Использовать при любой постановке/правке, требующей спеки, и при работе со спек-файлами.",
+      "size": 1726,
+      "sha256_12": "7c6743b9cff8",
+      "description": "Найти спеку перед работой — /spec канон, spec-home резолв, BLOCKED без fallback. Использовать при любой постановке/правке, требующей спеки, и при работе со спек-файлами.",
       "scope": "проект dotfiles",
       "last_commit": "e38b642 2026-11-11"
     },
