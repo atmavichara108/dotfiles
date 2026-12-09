@@ -182,6 +182,8 @@ class ReportWriter:
         lines = [
             "# Матрица бенчей v0.3",
             "",
+            f"<!-- АВТОГЕНЕРАЦИЯ: tools/bench/runner.py matrix; источник отчётов: {self.results_dir} -->",
+            "",
             "| модель | квота | статус | задач | strict | success | partial | error | unsup | faithfulness | F4 | cost |",
             "|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
@@ -194,7 +196,10 @@ class ReportWriter:
                 f"{r.get('total_partial', 0)} | {r.get('total_error', 0)} | "
                 f"{r.get('total_unsupported', 0)} | {f.get('verdict', 'n/a')} | "
                 f"{_f4(f)} | {r.get('total_cost', 0.0):.4f} |")
-        p = self.results_dir / path
+        p = Path(path)
+        if not p.is_absolute():
+            p = self.results_dir / p
+        p.parent.mkdir(parents=True, exist_ok=True)
         with open(p, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
         return p
