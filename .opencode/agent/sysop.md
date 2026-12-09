@@ -1,7 +1,7 @@
 ---
 description: "Оператор-оркестратор Manjaro. Единственный primary в dotfiles: анализирует, проектирует, пишет конфиги и по необходимости запускает субагентов через task."
 mode: primary
-model: newapi/free-general
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.2
 steps: 60
 permission:
