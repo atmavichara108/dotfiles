@@ -61,7 +61,9 @@ export default Plugin.define({
         const ev = event ?? {}
         const sessionID = String(ev.sessionID ?? "")
         if (!sessionID) return
-        const cwd = String(process.cwd())
+        // Каталог СЕССИИ, не процесса сервера: иначе проектные скиллы не видны
+        // (дефект 09.12: process.cwd() = /home/rudra, проектный слой не логировался).
+        const cwd = String(ev.directory ?? ev.cwd ?? ctx.location?.directory ?? process.cwd())
         const skills = visibleSkills(cwd)
         if (!skills.length) return
         // Счётчик запросов в этой сессии (в памяти процесса): позволяет считать
