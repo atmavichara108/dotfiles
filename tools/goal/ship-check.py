@@ -18,6 +18,8 @@
 Запуск:  python3 ~/dotfiles/tools/goal/ship-check.py [--json]
 """
 import argparse
+import tempfile
+import shutil
 import json
 import os
 import re
@@ -92,7 +94,7 @@ def check_tool():
     # затирать чужую временную цель — иначе проверка мигает ложными FAIL.
     import uuid as _uuid
     sid = f"ses_shipcheck_{os.getpid()}_{_uuid.uuid4().hex[:6]}"
-    path = os.path.join(HOME, ".local/state/opencode/goals", f"{sid}.json")
+    path = os.path.join(GOALS_DIR, f"{sid}.json")
     if os.path.exists(path):
         os.unlink(path)
 
@@ -119,7 +121,7 @@ def check_tool():
                        "--session", "ses_other"])
         add(rc == 4, "гейт гонки в общей цели (rc=4)",
             "отказ другой сессии" if rc == 4 else f"ПРОБЛЕМА: rc={rc}")
-        shared = os.path.join(HOME, ".local/state/opencode/goals", f"goal-{slug}.json")
+        shared = os.path.join(GOALS_DIR, f"goal-{slug}.json")
         for suffix in ("", ".lock"):
             if os.path.exists(shared + suffix):
                 os.unlink(shared + suffix)
@@ -155,13 +157,12 @@ def check_tool():
         add(rc == 0 and "shipcheck-vis" in out, "show видит общую цель",
             "перечисляет общие" if "shipcheck-vis" in out else "ПРОБЛЕМА: общей не видно")
         for suffix in ("", ".lock"):
-            p2 = os.path.join(HOME, ".local/state/opencode/goals",
-                              "goal-shipcheck-vis.json" + suffix)
+            p2 = os.path.join(GOALS_DIR, "goal-shipcheck-vis.json" + suffix)
             if os.path.exists(p2):
                 os.unlink(p2)
 
         # уборка tmp не трогает чужие файлы (дефект приёмки 08.12)
-        gdir = os.path.join(HOME, ".local/state/opencode/goals")
+        gdir = GOALS_DIR
         foreign = os.path.join(gdir, ".shipcheck-foreign.tmp")
         own = os.path.join(gdir, ".shipcheck-own.json.99999.tmp")
         import time as _t
@@ -480,7 +481,32 @@ def untracked_skills():
     return out
 
 
+SANDBOX = None
+
+
+def setup_sandbox():
+    """Изолированный каталог целей на прогон: живые сайдкары сессий не влияют.
+
+    Без этого проверка флакует: параллельная сессия пишет свою цель, а проверки
+    читают общий каталог и видят чужое состояние (инцидент 09.12: 18 FAIL, затем
+    31/31 подряд).
+    """
+    global SANDBOX, GOALS_DIR, GOALS_AGGREGATE
+    SANDBOX = tempfile.mkdtemp(prefix="shipcheck-sandbox-")
+    os.environ["GOAL_STATE_DIR"] = SANDBOX
+    GOALS_DIR = os.path.join(SANDBOX, "goals")
+    GOALS_AGGREGATE = os.path.join(SANDBOX, "goal.json")
+    os.makedirs(GOALS_DIR, exist_ok=True)
+    return SANDBOX
+
+
+def teardown_sandbox():
+    if SANDBOX and os.path.isdir(SANDBOX):
+        shutil.rmtree(SANDBOX, ignore_errors=True)
+
+
 def main():
+    sandbox = setup_sandbox()
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
@@ -493,6 +519,7 @@ def main():
         print(json.dumps({"rows": rows, "ok": not bad}, ensure_ascii=False, indent=2))
     else:
         print("═" * 78)
+        print(f"песочница целей: {sandbox} (удаляется после прогона)")
         for r in rows:
             print(f"  {'PASS' if r['ok'] else 'FAIL'}  {r['area']:<44} {r['detail']}")
         print("═" * 78)
@@ -502,6 +529,7 @@ def main():
             print("«гейт»/«маркер» — инструмент goal.py старой версии в этом дереве.")
         else:
             print(f"ИТОГ: PASS по всем {len(rows)} проверкам — механика единообразна.")
+    teardown_sandbox()
     return 0 if not bad else 1
 
 

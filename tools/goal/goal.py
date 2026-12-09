@@ -25,8 +25,12 @@ import argparse, fcntl, json, os, sys, time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-GOAL_FILE = os.path.expanduser("~/.local/state/opencode/goal.json")
-GOALS_DIR = os.path.expanduser("~/.local/state/opencode/goals")  # сайдкары Р-042
+# Каталог состояния можно подменить (GOAL_STATE_DIR) — нужно изолированной
+# песочнице проверок: живые сайдкары сессий не должны влиять на прогон.
+STATE_DIR = os.environ.get("GOAL_STATE_DIR") or os.path.expanduser(
+    "~/.local/state/opencode")
+GOAL_FILE = os.path.join(STATE_DIR, "goal.json")
+GOALS_DIR = os.path.join(STATE_DIR, "goals")  # сайдкары Р-042
 os.makedirs(GOALS_DIR, exist_ok=True)
 
 
