@@ -24,6 +24,10 @@ import urllib.error
 import urllib.request
 
 AUTH = os.path.expanduser("~/.local/share/opencode/auth.json")
+# Ключи переехали в opencode.db (таблица credential, active=1). auth.json —
+# устаревший путь: для nvidia/zai в нём записей нет, и провайдер вечно получал
+# UNVERIFIED (ложный статус, маскирующий настоящие проблемы). Кафедра 10.12.
+DB = os.path.expanduser("~/.local/share/opencode/opencode.db")
 CACHE = os.path.expanduser("~/.local/state/opencode/bench/provider-models.json")
 EVIDENCE = os.path.expanduser("~/.local/state/opencode/bench/provider-evidence.json")
 PROXY = os.environ.get("HTTPS_PROXY") or "http://127.0.0.1:10809"
@@ -32,13 +36,52 @@ CACHE_TTL = 6 * 3600
 PROVIDERS = {
     "amd-radeon": {"base": "https://developer.amd.com.cn/radeon/api/v1",
                    "auth": "amd-radeon"},
-    "nvidia": {"base": "https://integrate.api.nvidia.com/v1", "auth": None},
+    "nvidia": {"base": "https://integrate.api.nvidia.com/v1", "auth": "nvidia"},
     "opencode-go": {"base": "https://opencode.ai/inference/go/openai/v1",
                     "auth": "opencode-go"},
+    # адрес от Кафедры 10.12 (проверенный у провайдера, не угаданный);
+    # ключ в opencode.db: integration=zai, active=1
+    "zai": {"base": "https://api.z.ai/api/paas/v4", "auth": "zai"},
 }
 
 
 def _key(provider):
+    """Ключ провайдера: сначала opencode.db (рабочий путь), затем auth.json.
+
+    Порядок именно такой: база — то, чем реально пользуется OpenCode; файл
+    оставлен как совместимость для старых провайдеров. Секрет не печатается и
+    никуда, кроме заголовка запроса, не уходит.
+    """
+    try:
+        import sqlite3
+
+        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        try:
+            row = con.execute(
+                "select value from credential where integration_id=? and active=1 "
+                "order by time_updated desc limit 1",
+                (provider,),
+            ).fetchone()
+        finally:
+            con.close()
+        if row and row[0]:
+            raw = str(row[0]).strip()
+            # В credential value — JSON вида {"type": "api", "key": "…"}, а не
+            # голый ключ. Отдать его целиком в заголовок = «Bearer {"type":…}»
+            # → 401 (Кафедра 10.12, repro на zai). Извлекаем поле ключа.
+            if raw.startswith("{"):
+                try:
+                    obj = json.loads(raw)
+                except json.JSONDecodeError:
+                    obj = None
+                if isinstance(obj, dict):
+                    for field in ("key", "api_key", "apiKey", "token", "value"):
+                        val = obj.get(field)
+                        if isinstance(val, str) and val:
+                            return val
+            return raw
+    except Exception:
+        pass  # база недоступна/схема другая — пробуем старый путь
     try:
         with open(AUTH, encoding="utf-8") as f:
             auth = json.load(f)
@@ -48,6 +91,10 @@ def _key(provider):
     if isinstance(entry, dict):
         return entry.get("key")
     return None
+
+
+DECLARED = os.environ.get("BENCH_DECLARED") or os.path.expanduser(
+    "~/.local/state/opencode/bench/declared-models.json")
 
 
 def _load_cache():
@@ -108,8 +155,28 @@ def evidence_overrides():
         return {}
 
 
-DECLARED = os.environ.get("BENCH_DECLARED") or os.path.expanduser(
-    "~/.local/state/opencode/bench/declared-models.json")
+def availability(model_id, declared, refresh=False):
+    """Вернуть (status, evidence-строка, список моделей провайдера или None)."""
+    provider, _, model = model_id.partition("/")
+    prov = provider_models(provider, refresh=refresh)
+    if prov is not None:
+        source = f"провайдер {provider}: {len(prov)} моделей, прямой /models"
+        if model in prov and declared:
+            return "RUNNABLE", source, prov
+        if model in prov and not declared:
+            return "NOT_DECLARED", source + "; в каталоге OpenCode не заявлена", prov
+        if model not in prov and declared:
+            return "GONE", source + "; в каталоге заявлена, у провайдера нет", prov
+        return "ABSENT", source + "; модели нет", prov
+
+    ov = evidence_overrides().get(model_id)
+    if ov:
+        return ov.get("status", "UNVERIFIED"), ov.get("source", "внешнее подтверждение"), None
+    return ("RUNNABLE" if declared else "UNVERIFIED",
+            "каталог OpenCode; список провайдера недоступен", None)
+
+
+CONFIG = os.path.expanduser("~/.config/opencode/opencode.jsonc")
 
 
 def declared_models():
@@ -133,22 +200,50 @@ def declared_models():
     return {k: v for k, v in models.items() if isinstance(v, dict)}
 
 
-def availability(model_id, declared, refresh=False):
-    """Вернуть (status, evidence-строка, список моделей провайдера или None)."""
-    provider, _, model = model_id.partition("/")
-    prov = provider_models(provider, refresh=refresh)
-    if prov is not None:
-        source = f"провайдер {provider}: {len(prov)} моделей, прямой /models"
-        if model in prov and declared:
-            return "RUNNABLE", source, prov
-        if model in prov and not declared:
-            return "NOT_DECLARED", source + "; в каталоге OpenCode не заявлена", prov
-        if model not in prov and declared:
-            return "GONE", source + "; в каталоге заявлена, у провайдера нет", prov
-        return "ABSENT", source + "; модели нет", prov
+def declared_from_config(path=CONFIG):
+    """Модели, объявленные в конфиге провайдеров: {provider/model: caps}.
 
-    ov = evidence_overrides().get(model_id)
-    if ov:
-        return ov.get("status", "UNVERIFIED"), ov.get("source", "внешнее подтверждение"), None
-    return ("RUNNABLE" if declared else "UNVERIFIED",
-            "каталог OpenCode; список провайдера недоступен", None)
+    Нужно потому, что фоновый сервер OpenCode может отдавать устаревший каталог,
+    а `opencode run --standalone` читает конфиг заново. Формат узкий: провайдеры
+    в `"provider": {` на отступе 4, их модели — строки на отступе 8.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError:
+        return {}
+    out = {}
+    provider = None
+    in_models = False
+    for line in lines:
+        stripped = line.strip()
+        if line.startswith('    "') and line.rstrip().endswith(": {") and provider is None:
+            provider = stripped.split('"')[1]
+            in_models = False
+            continue
+        if provider and line.startswith("    }"):
+            provider, in_models = None, False
+            continue
+        if provider and stripped == '"models": {':
+            in_models = True
+            continue
+        if provider and in_models and line.startswith("        }"):
+            in_models = False
+            continue
+        if provider and in_models:
+            m = __import__("re").match(r'\s*"([^"]+)":\s*\{(.*)\}\s*,?\s*$', line)
+            if not m:
+                continue
+            name, body = m.group(1), m.group(2)
+            caps = {}
+            am = __import__("re").search(r'"attachment":\s*(true|false)', body)
+            if am:
+                caps["input"] = ["text", "image"] if am.group(1) == "true" else ["text"]
+            tm = __import__("re").search(r'"tool_call":\s*(true|false)', body)
+            if tm:
+                caps["tools"] = tm.group(1) == "true"
+            rm = __import__("re").search(r'"reasoning":\s*(true|false)', body)
+            if rm:
+                caps["reasoning"] = rm.group(1) == "true"
+            out[f"{provider}/{name}"] = caps
+    return out

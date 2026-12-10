@@ -51,6 +51,21 @@ CYRILLIC = re.compile(r"[\u0400-\u04ff]")
 LATIN = re.compile(r"[A-Za-z]")
 
 
+def _inside_char_class(text: str, pos: int) -> bool:
+    """Позиция внутри регулярного класса `[...]` — это код, а не мусор.
+
+    `re.findall(r"[а-яёa-z0-9-]+", s)` держит кириллицу и латиницу в одном
+    классе намеренно (двуязычный токенизатор). Гейт видел «яёa» как склейку и
+    блокировал законный файл (10.12, tools/lab/l9-summary.py:43). Правило, а не
+    whitelist по путям: следующему автору такого regex не придётся добавлять
+    третью запись в конфиг.
+    """
+    open_at = text.rfind("[", 0, pos)
+    if open_at < 0:
+        return False
+    return open_at > text.rfind("]", 0, pos)
+
+
 def find_latin_mix(text: str) -> list[tuple[int, str]]:
     hits = []
     for m in WORD.finditer(text):
@@ -59,6 +74,9 @@ def find_latin_mix(text: str) -> list[tuple[int, str]]:
             continue
         # escape-последовательности (\nЗ, \tр): одиночная латиница за бэкслешем
         if m.start() > 0 and text[m.start() - 1] == "\\":
+            continue
+        # класс символов regex: смесь алфавитов там — намеренная
+        if _inside_char_class(text, m.start()):
             continue
         hits.append((m.start(), w))
     return hits
