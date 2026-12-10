@@ -1,0 +1,20 @@
+[Unit]
+Description=dunst — демон уведомлений Корабля (канал доставки всех сторожей)
+Documentation=man:dunst(1)
+After=dbus.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/dunst
+Restart=on-failure
+RestartSec=3s
+# DISPLAY/:0 подхватывается из user-окружения (systemctl --user show-environment);
+# отдельный systemd-юнит нужен потому, что D-Bus-активация dunst сломана:
+#   org.knopwob.dunst.service "not named after the D-Bus name
+#   'org.freedesktop.Notifications'" -> dbus-broker игнорит файл, активация падает,
+#   а graphical-session.target неактивен -> статический /usr/lib/.../dunst.service
+#   не поднимается. Итог без этого юнита: notify-send уходит в пустоту молча
+#   (инцидент 2026-12-10, канал всех сторожей мёртв, обнаружено resource-watch).
+
+[Install]
+WantedBy=default.target
