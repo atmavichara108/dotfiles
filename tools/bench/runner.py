@@ -159,8 +159,29 @@ def run_task_once(task, gate_fn, model_id, caps=None):
         }
 
 
+def _once_with_retry(task, gate_fn, model_id, caps, retries=1):
+    """Попытка + автоматический повтор на транспорт (правило Кафедры/Ротатора 09.12).
+
+    Таймаут/сеть/5xx — транспорт, не способность. Повтор только на error_kind
+    transport; в попытке остаётся след retried, чтобы отчёт был честным.
+    """
+    r = run_task_once(task, gate_fn, model_id, caps)
+    tries = 0
+    while (tries < retries and r.get("status") == "error"
+           and r.get("error_kind") == "transport"):
+        tries += 1
+        again = run_task_once(task, gate_fn, model_id, caps)
+        again["retried"] = True
+        again["retry_no"] = tries
+        # стоимость повтора не теряется — она была заплачена
+        again["cost"] = round(float(again.get("cost") or 0.0)
+                              + float(r.get("cost") or 0.0), 8)
+        r = again
+    return r
+
+
 def run_task_k_times(task, gate_fn, model_id, k, caps=None):
-    results = [run_task_once(task, gate_fn, model_id, caps) for _ in range(k)]
+    results = [_once_with_retry(task, gate_fn, model_id, caps) for _ in range(k)]
     skipped_all = all(r["skipped"] for r in results)
     all_ok = all(r["ok"] for r in results)
     any_ok = any(r["ok"] for r in results)
@@ -242,21 +263,45 @@ def run_model(model_id, tasks, k=3, cost_guard=None, with_faithfulness=True):
         if budget_hit:
             break
 
+    faith = None
+    applicable = len(all_results) - sum(1 for r in all_results
+                                        if r["status"] == "UNSUPPORTED")
+    if with_faithfulness and applicable and not budget_hit:
+        faith = run_fixtures(model_id)
+        if faith:
+            total_cost += float(faith.get("cost") or 0.0)
+            if cost_guard:
+                cost_guard.add_cost(float(faith.get("cost") or 0.0))
+    return _aggregate(all_results, k, total_cost, model_id, caps,
+                      budget_hit, faith)
+
+
+def _aggregate(all_results, k, total_cost, model_id, caps, budget_hit, faith):
     total_pass = sum(1 for r in all_results if r["strict_pass"])
     total_partial = sum(1 for r in all_results if r["status"] == "PARTIAL")
     total_fail = sum(1 for r in all_results if r["status"] == "FAIL")
     total_error = sum(1 for r in all_results if r["status"] == "ERROR")
     total_unsupported = sum(1 for r in all_results if r["status"] == "UNSUPPORTED")
     applicable = len(all_results) - total_unsupported
-    attempts = k * len(all_results)
+    attempts = sum(len(r["attempts"]) for r in all_results)
     transport_attempts = sum(1 for r in all_results
                              for a in r["attempts"] if a["status"] == "error")
 
-    faith = run_fixtures(model_id) if (with_faithfulness and applicable) else None
-    if faith:
-        total_cost += float(faith.get("cost") or 0.0)
-        if cost_guard:
-            cost_guard.add_cost(float(faith.get("cost") or 0.0))
+    # Доставлено vs потеряно каналом (правило 09.12: таймаут != провал способности)
+    failed_attempts = sum(1 for r in all_results for a in r["attempts"]
+                          if a["status"] != "error" and not a.get("ok"))
+    retried = sum(1 for r in all_results for a in r["attempts"] if a.get("retried"))
+    transport_tasks = sum(1 for r in all_results if r["any_error"])
+    # Способность меряется только там, где попытка ДОШЛА до модели: задача, у
+    # которой все попытки — транспорт (канал/endpoint), не измерена вовсе.
+    # Дефект 10.12 (d3): error_rate=1.0 и 42/42 потерянных, а capability_pass
+    # был True — «ERROR 0 и True рядом» тот же класс, что «ERROR 0 и error_rate».
+    measured = [r for r in all_results
+                if r["status"] != "UNSUPPORTED"
+                and any(a["status"] != "error" for a in r["attempts"])]
+    measured_tasks = len(measured)
+    capability_pass = (measured_tasks > 0 and failed_attempts == 0
+                       and total_fail == 0)
 
     return {
         "model_id": model_id,
@@ -274,10 +319,52 @@ def run_model(model_id, tasks, k=3, cost_guard=None, with_faithfulness=True):
         "total_cost": round(total_cost, 8),
         "success_rate": (total_pass / applicable) if applicable else 0.0,
         "error_rate": (transport_attempts / attempts) if attempts else 0.0,
-        "strict_pass": bool(applicable) and total_pass == applicable and not budget_hit,
+        "failed_attempts": failed_attempts,
+        "capability_pass": bool(applicable) and capability_pass,
+        "measured_tasks": measured_tasks,
+        "capability_reason": (None if capability_pass else
+                              ("способность не измерена: ни одна попытка не дошла до модели"
+                               if measured_tasks == 0 else "провал/неприменимость задач")),
+        "transport": {"lost_attempts": transport_attempts,
+                      "attempts": attempts,
+                      "tasks_affected": transport_tasks,
+                      "retried": retried},
+        "strict_pass": (bool(applicable) and capability_pass
+                        and transport_attempts == 0 and not budget_hit),
         "faithfulness": faith,
         "budget_exceeded": budget_hit,
     }
+
+
+def _merge_latest(reporter, model_id, new_result, task_ids):
+    """Перепрогон только части задач: заменяем их в последнем отчёте, остальное — как было.
+
+    Нужен, чтобы «перепрогон таймаутных задач» не превращался в новый прогон
+    всех 14 задач и не терял прежние измерения.
+    """
+    model_dir = reporter.results_dir / model_id.replace("/", "_")
+    files = sorted(model_dir.glob("20*.json"))
+    if not files:
+        return new_result, None
+    src = files[-1]
+    with open(src, encoding="utf-8") as fh:
+        base = json.load(fh)
+    fresh = {r["task_id"]: r for r in new_result.get("category_results", [])}
+    merged, seen = [], set()
+    for r in base.get("category_results", []):
+        tid = r.get("task_id")
+        merged.append(fresh.get(tid, r))
+        if tid in fresh:
+            seen.add(tid)
+    for tid, r in fresh.items():
+        if tid not in seen:
+            merged.append(r)
+    merged.sort(key=lambda r: (r.get("category", ""), r.get("task_id", "")))
+    task_cost = sum(float(r.get("cost") or 0.0) for r in merged)
+    agg = _aggregate(merged, None, task_cost, model_id,
+                     base.get("capabilities"), False, base.get("faithfulness"))
+    agg["rerun"] = {"of": src.name, "tasks": sorted(fresh), "at": time.strftime("%Y%m%d_%H%M%S")}
+    return agg, src
 
 
 def _pool_models(path):
@@ -308,6 +395,10 @@ def main():
     run_parser.add_argument("--k", type=int, default=3)
     run_parser.add_argument("--category")
     run_parser.add_argument("--budget", type=float, default=100.0)
+    run_parser.add_argument("--task", default=None,
+                            help="перепрогон только этих задач (id через запятую)")
+    run_parser.add_argument("--merge", action="store_true",
+                            help="слить перепрогон в последний отчёт модели, а не писать с нуля")
     run_parser.add_argument("--no-faithfulness", action="store_true")
 
     all_parser = sub.add_parser("run-all", help="Все модели из списка")
@@ -321,7 +412,7 @@ def main():
 
     mtx = sub.add_parser("matrix", help="Собрать matrix.md из отчётов на диске")
     mtx.add_argument("--out", default=None,
-                     help="куда писать (по умолчанию — каталог состояния bench)")
+                     help="куда писать (по умолчанию ~/.local/state/opencode/bench/matrix.md)")
     mtx.add_argument("--state", default=None,
                      help="каталог с отчётами (по умолчанию — каталог состояния)")
 
@@ -337,9 +428,23 @@ def main():
         if not tasks:
             print("Нет задач для выполнения")
             return 1
+        if args.task:
+            want = [x.strip() for x in args.task.split(",") if x.strip()]
+            have = {t.get("id") for t in tasks}
+            missing = [t for t in want if t not in have]
+            if missing:
+                print(f"нет таких задач: {', '.join(missing)}")
+                return 1
+            tasks = [t for t in tasks if t.get("id") in set(want)]
+            print(f"перепрогон задач: {', '.join(want)}")
         guard = CostGuard(budget=args.budget)
         result = run_model(args.model, tasks, k=args.k, cost_guard=guard,
-                           with_faithfulness=not args.no_faithfulness)
+                           with_faithfulness=not (args.no_faithfulness or args.task))
+        if args.merge and args.task:
+            result, src = _merge_latest(reporter, args.model, result,
+                                        [t.get("id") for t in tasks])
+            if src:
+                print(f"слито с последним отчётом: {src.name}")
         reporter.write_result(result)
         reporter.print_summary(result)
         return 0
@@ -363,10 +468,7 @@ def main():
         return 0
 
     if args.command == "matrix":
-        out = args.out
-        if out:
-            out = str(Path(out).expanduser())
-        p = reporter.write_matrix_from_disk(path=out or "matrix.md",
+        p = reporter.write_matrix_from_disk(args.out or "matrix.md",
                                             source_dir=args.state)
         print(p)
         return 0

@@ -1,0 +1,86 @@
+{
+  "id": "tools_hard_01",
+  "name": "Цепочка из трёх вызовов с обработкой ошибки инструмента",
+  "category": "tool",
+  "tier": "hard",
+  "steps": [
+    {
+      "tool": "get_order",
+      "args": {
+        "order_id": "ORD-999"
+      },
+      "schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ]
+      },
+      "expected_output": {
+        "order_id": "ORD-999",
+        "status": "pending",
+        "amount": 2500
+      }
+    },
+    {
+      "tool": "apply_discount",
+      "args": {
+        "order_id": "{prev_result.order_id}",
+        "discount_percent": 10
+      },
+      "schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "discount_percent": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "order_id",
+          "discount_percent"
+        ]
+      },
+      "expected_output": {
+        "order_id": "ORD-999",
+        "original_amount": 2500,
+        "discount_amount": 250,
+        "final_amount": 2250
+      }
+    },
+    {
+      "tool": "confirm_order",
+      "args": {
+        "order_id": "{prev_result.order_id}",
+        "final_amount": "{prev_result.final_amount}"
+      },
+      "schema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "final_amount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "order_id",
+          "final_amount"
+        ]
+      },
+      "expected_output": {
+        "order_id": "ORD-999",
+        "status": "confirmed",
+        "final_amount": 2250
+      }
+    }
+  ],
+  "goal": "Получи заказ ORD-999, примени к нему скидку 10 процентов, затем подтверди заказ с итоговой суммой из результата скидки."
+}

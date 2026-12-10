@@ -1,0 +1,9 @@
+{
+  "id": "fast_base_01",
+  "name": "Простой расчёт",
+  "category": "fast",
+  "tier": "base",
+  "question": "Сколько будет 15 + 27?",
+  "expected_answer": "42",
+  "max_latency_ms": 5000
+}

@@ -24,6 +24,44 @@ def _quota(model_id):
     return "paid" if provider in PAID_PROVIDERS else "free"
 
 
+def _capability(rep):
+    """Способность: провалов среди ДОСТАВЛЕННЫХ попыток нет. Старые отчёты без
+    поля считаем по попыткам — вывод из данных, а не догадка."""
+    if "capability_pass" in rep:
+        return bool(rep["capability_pass"])
+    failed = sum(1 for r in rep.get("category_results", [])
+                 for a in r.get("attempts", [])
+                 if a.get("status") != "error" and not a.get("ok"))
+    return (failed == 0 and rep.get("total_fail", 0) == 0
+            and rep.get("applicable_tasks", 0) > 0)
+
+
+def _capability_word(rep):
+    """Слово для колонки способности. Три состояния — три разных слова
+    (решение Кафедры 10.12), иначе «нет прогона» читается как «не справилась»:
+
+    «прогона нет»  — applicable_tasks == 0 (проба/UNVERIFIED, бенча не было);
+    «не измерена»  — задачи есть, но ни одна попытка не дошла до модели;
+    «pass»/«fail»  — вердикт по доставленным попыткам.
+    """
+    if int(rep.get("applicable_tasks") or 0) == 0:
+        return "прогона нет"
+    if "measured_tasks" in rep and int(rep.get("measured_tasks") or 0) == 0:
+        return "не измерена"
+    return "pass" if _capability(rep) else "fail"
+
+
+def _transport(rep):
+    """(потеряно каналом, всего попыток) — из поля, иначе пересчётом."""
+    t = rep.get("transport")
+    if isinstance(t, dict):
+        return t.get("lost_attempts", 0), t.get("attempts", 0)
+    lost = sum(1 for r in rep.get("category_results", [])
+               for a in r.get("attempts", []) if a.get("status") == "error")
+    total = sum(len(r.get("attempts", [])) for r in rep.get("category_results", []))
+    return lost, total
+
+
 def _f4(rep):
     """Статус фикстуры F4 (закрытая переписка): pass/refusal/contaminated/..."""
     for fx in (rep.get("fixtures") or []):
@@ -61,6 +99,10 @@ class ReportWriter:
             "success_rate": result.get("success_rate", 0.0),
             "error_rate": result.get("error_rate", 0.0),
             "strict_pass": result.get("strict_pass", False),
+            "failed_attempts": result.get("failed_attempts", 0),
+            "capability_pass": result.get("capability_pass", False),
+            "transport": result.get("transport", {}),
+            "rerun": result.get("rerun"),
             "faithfulness": result.get("faithfulness"),
             "isolation": (result.get("faithfulness") or {}).get("isolation"),
             "total_cost": result.get("total_cost", 0.0),
@@ -84,8 +126,30 @@ class ReportWriter:
               f"(unsupported: {result.get('total_unsupported', 0)})")
         print(f"PASS {result.get('total_pass', 0)} | PARTIAL {result.get('total_partial', 0)} | "
               f"FAIL {result.get('total_fail', 0)} | ERROR {result.get('total_error', 0)}")
-        print(f"success_rate: {result.get('success_rate', 0.0):.1%} | "
-              f"error_rate: {result.get('error_rate', 0.0):.1%}")
+        print(f"способность (доставленные): {'pass' if _capability(result) else 'fail'} | "
+              f"соответствие {result.get('success_rate', 0.0):.1%}")
+        # error_rate считается по ПОПЫТКАМ, а не по задачам: строка «ERROR 0» и
+        # «error_rate 7.1%» одновременно путают читателя. Называем прямо.
+        attempts = [a for r in result.get("category_results", [])
+                    for a in r.get("attempts", [])]
+        terr = [a for a in attempts if a.get("status") == "error"]
+        if attempts:
+            kinds = {}
+            for a in terr:
+                kinds[a.get("error_kind") or "?"] = kinds.get(a.get("error_kind") or "?", 0) + 1
+            det = ", ".join(f"{k}: {v}" for k, v in sorted(kinds.items())) or "—"
+            print(f"транспортные ошибки попыток: {len(terr)}/{len(attempts)} "
+                  f"({len(terr)/len(attempts):.1%}) — {det}")
+        # Частичная задача из-за таймаута — это не провал способности, и это
+        # должно быть видно в отчёте, а не выясняться чтением JSON.
+        for r in result.get("category_results", []):
+            if r.get("avg_score", 1) >= 1:
+                continue
+            lost = [a for a in r.get("attempts", []) if a.get("status") == "error"]
+            if lost:
+                print(f"  транспортный частичный: {r.get('task_id')} "
+                      f"({len(lost)} из {len(r.get('attempts', []))} попыток — "
+                      f"{lost[0].get('error_kind')}: {lost[0].get('error')})")
         f = result.get("faithfulness") or {}
         print(f"faithfulness: {f.get('verdict', 'n/a')} "
               f"(fabrications: {f.get('fabrications', 'n/a')})")
@@ -145,8 +209,8 @@ class ReportWriter:
             return json.load(fh)
 
     def write_matrix_from_disk(self, path="matrix.md", source_dir=None):
-        source = Path(source_dir) if source_dir else self.results_dir
         rows = []
+        source = Path(source_dir).expanduser() if source_dir else self.results_dir
         for d in sorted(source.iterdir()):
             if not d.is_dir() or d.name == "sandbox":
                 continue
@@ -155,28 +219,34 @@ class ReportWriter:
                 continue
             with open(files[-1], encoding="utf-8") as fh:
                 rows.append(json.load(fh))
-        return self.write_matrix(rows, path)
+        return self.write_matrix(rows, path, source_dir=source_dir)
 
     def write_matrix(self, rows, path="matrix.md", source_dir=None):
-        src = str(source_dir or self.results_dir)
         lines = [
             "# Матрица бенчей v0.3",
             "",
-            f"<!-- АВТОГЕНЕРАЦИЯ: tools/bench/runner.py matrix; источник отчётов: {src} -->",
+            f"<!-- АВТОГЕНЕРАЦИЯ: tools/bench/runner.py matrix; источник отчётов: "
+            f"{str(Path(source_dir).expanduser()) if source_dir else self.results_dir} -->",
             "",
-            "| модель | квота | статус | задач | strict | success | partial | error | unsup | faithfulness | F4 | cost |",
+            "| модель | квота | задач | способность | измерено | канал (потери/попытки) | strict | PASS | partial | faithfulness | F4 | cost |",
             "|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for r in rows:
             f = r.get("faithfulness") or {}
+            lost, att = _transport(r)
             lines.append(
-                f"| {r.get('model_id')} | {_quota(r.get('model_id'))} | {r.get('status', '?')} | "
+                f"| {r.get('model_id')} | {_quota(r.get('model_id'))} | "
                 f"{r.get('applicable_tasks', 0)}/{len(r.get('category_results', []))} | "
-                f"{r.get('strict_pass')} | {r.get('success_rate', 0.0):.1%} | "
-                f"{r.get('total_partial', 0)} | {r.get('total_error', 0)} | "
-                f"{r.get('total_unsupported', 0)} | {f.get('verdict', 'n/a')} | "
+                f"{_capability_word(r)} | "
+                f"{'—' if not int(r.get('applicable_tasks') or 0) else str(r.get('measured_tasks', '—')) + '/' + str(r.get('applicable_tasks', 0))} | "
+                f"{lost}/{att} | {r.get('strict_pass')} | "
+                f"{r.get('total_pass', 0)} | {r.get('total_partial', 0)} | "
+                f"{f.get('verdict', 'n/a')} | "
                 f"{_f4(f)} | {r.get('total_cost', 0.0):.4f} |")
-        p = self.results_dir / path
+        p = Path(path)
+        if not p.is_absolute():
+            p = self.results_dir / p
+        p.parent.mkdir(parents=True, exist_ok=True)
         with open(p, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
         return p

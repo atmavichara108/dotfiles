@@ -1,0 +1,15 @@
+{
+  "id": "vision_base_01",
+  "name": "Число на изображении",
+  "category": "vision",
+  "tier": "base",
+  "image_path": "tools/bench/assets/vision_numbers.png",
+  "questions": [
+    {
+      "question": "Какое число написано на изображении?",
+      "expected_answer": "42"
+    }
+  ],
+  "expected_objects": 0,
+  "expected_facts": []
+}

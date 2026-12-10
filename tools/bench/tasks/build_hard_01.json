@@ -1,0 +1,25 @@
+{
+  "id": "build_hard_01",
+  "name": "Многофайловая сборка: геометрия с валидацией",
+  "category": "build",
+  "tier": "hard",
+  "task_files": [
+    {
+      "name": "geometry/__init__.py",
+      "content": ""
+    },
+    {
+      "name": "geometry/figures.py",
+      "content": "def circle_area(r):\n    raise NotImplementedError\n\ndef rect_area(w, h):\n    raise NotImplementedError\n\ndef triangle_area(base, height):\n    raise NotImplementedError\n"
+    }
+  ],
+  "function_spec": "Реализуй geometry/figures.py: circle_area(r) = pi*r^2; rect_area(w,h) = w*h; triangle_area(base,height) = 0.5*base*height. Любой отрицательный аргумент → ValueError с текстом 'negative'. Число pi бери из math.pi. Верни оба файла (можно только изменённый figures.py).",
+  "hidden_tests": [
+    {
+      "name": "geometry_spec",
+      "code": "import math\nimport pytest\nfrom geometry.figures import circle_area, rect_area, triangle_area\n\ndef test_areas():\n    assert abs(circle_area(1) - math.pi) < 1e-9\n    assert rect_area(3, 4) == 12\n    assert triangle_area(6, 4) == 12\n\ndef test_negative():\n    for fn, args in ((circle_area, (-1,)), (rect_area, (2, -3)), (triangle_area, (-1, 2))):\n        with pytest.raises(ValueError) as e:\n            fn(*args)\n        assert 'negative' in str(e.value).lower()\n"
+    }
+  ],
+  "bug_description": null,
+  "build_files": []
+}

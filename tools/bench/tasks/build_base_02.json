@@ -1,0 +1,21 @@
+{
+  "id": "build_base_02",
+  "name": "Умножение: реализация по спецификации",
+  "category": "build",
+  "tier": "base",
+  "task_files": [
+    {
+      "name": "multiply.py",
+      "content": "def multiply(a, b):\n    \"\"\"Вернуть произведение a и b.\"\"\"\n    raise NotImplementedError  # реализуй\n"
+    }
+  ],
+  "function_spec": "Реализуй в multiply.py функцию multiply(a, b), возвращающую произведение двух чисел (int/float).",
+  "hidden_tests": [
+    {
+      "name": "multiply_spec",
+      "code": "from multiply import multiply\n\ndef test_multiply_spec():\n    assert multiply(3, 4) == 12\n    assert multiply(0, 5) == 0\n    assert multiply(-2, 3) == -6\n    assert multiply(1.5, 2) == 3.0\n"
+    }
+  ],
+  "bug_description": null,
+  "build_files": []
+}
