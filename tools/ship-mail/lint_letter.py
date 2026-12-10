@@ -159,8 +159,20 @@ def lint(args) -> int:
         if not re.search(r"(путь|file|файл)[^\n]{0,80}(/|~)", text):
             warns.append("sha256 без пути к существующему файлу — проверь evidence")
 
-    scan_body = URL_RE.sub(" ", body)
+    scan_body = URL_RE.sub(lambda m: " " * len(m.group(0)), body)
+    # Документированное исключение: цитата плохого пути для обсуждения
+    # («пример: docs/x.md») не проверяется. Иначе о дефекте нельзя написать
+    # письмо, не нарушив тот же гейт.
+    skip_lines = {i for i, ln in enumerate(body.splitlines())
+                  if re.search(r"(?i)\b(пример|example)\b", ln)}
+
+    def _line_of(pos: int) -> int:
+        return body.count("\n", 0, pos)
+
     for pm in PATH_RE.finditer(scan_body):
+        if _line_of(pm.start()) in skip_lines:
+            continue
+
         p = pm.group("path").rstrip(").,«»\"'")
         if p.startswith("~/"):
             p = os.path.expanduser(p)
@@ -174,9 +186,11 @@ def lint(args) -> int:
     # Путь без репозитория — не доказательство (дефект, названный ЦУ 2026-12-10):
     # получатель читает «docs/reports/x.md» как путь СВОЕГО репо и упирается в
     # «файла нет». Требуем явный корень репо; отказ, а не предупреждение.
-    scan = URL_RE.sub(" ", body)
+    scan = URL_RE.sub(lambda m: " " * len(m.group(0)), body)
     for rm in REL_PATH_RE.finditer(scan):
         rel = rm.group("rel").rstrip(").,«»\"'")
+        if _line_of(rm.start()) in skip_lines:
+            continue
         # уже подписано корнем репо (~/..., /home/..., /абс)? тогда не наш случай
         start = rm.start("rel")
         prefix = scan[max(0, start - 3):start]
