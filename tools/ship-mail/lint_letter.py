@@ -22,6 +22,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 
 # Журналы — через env (изоляция тестов; боевой путь по умолчанию).
@@ -34,7 +35,12 @@ MANDATE_JOURNAL = os.environ.get("SHIP_MAIL_MANDATE_LOG") or os.path.join(
 )
 SID_RE = re.compile(r"^ses_[A-Za-z0-9]{12,}$")
 SHA_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
-PATH_RE = re.compile(r"(?P<path>(?:/~|/)(?:[\w.-]+/)+[\w.-]*)")
+PATH_RE = re.compile(r"(?<![\w.-])(?P<path>(?:~/|/)(?:[\w.-]+/)+[\w.-]*)")
+# Репо-относительный путь (docs/reports/x.md, tools/a/b.py): без префикса репо
+# получатель угадывает, о каком репозитории речь, и упирается в «файла нет».
+REL_PATH_RE = re.compile(
+    r"(?<![\w/~.-])(?P<rel>(?:[\w.-]+/)+[\w.-]+\.[A-Za-z0-9]{1,10})(?![\w/])")
+URL_RE = re.compile(r"\b[a-zA-Z][\w+.-]*://\S+")
 CONTINUE_RE = re.compile(r"после выполнения[^\n]{0,80}продолж", re.IGNORECASE)
 ACTION_RE = re.compile(r"(мандат|прошу|реализуй|исправь|нужно сделать|задача|диагности|докладывай|проверь|сделай)", re.IGNORECASE)
 SECTION_PARTS = ("СДЕЛАНО", "ЗАБЛОКИРОВАНО", "ЖДЁТ")
@@ -47,6 +53,31 @@ MANDATE_DECLARE_RE = re.compile(
 def _declared_mandate_number(text):
     m = MANDATE_DECLARE_RE.search(text or "")
     return m.group(1) if m else None
+
+
+def _repo_roots() -> list:
+    """Корни, в которых письмо может ссылаться на файл: текущий репо, волт,
+    каталог проектов, дом. Нужны, чтобы отличать «путь без корня» от «файла нет».
+    """
+    roots = []
+    try:
+        out = subprocess.run(["git", "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=5)
+        if out.returncode == 0 and out.stdout.strip():
+            roots.append(out.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    roots.append(os.getcwd())
+    vault = os.path.join(os.path.expanduser("~"), "Projects", "OpenCode-Vault")
+    roots.append(vault)
+    roots.append(os.path.join(os.path.expanduser("~"), "Projects"))
+    roots.append(os.path.expanduser("~"))
+    seen, uniq = set(), []
+    for r in roots:
+        if r and r not in seen and os.path.isdir(r):
+            seen.add(r)
+            uniq.append(r)
+    return uniq
 
 
 def _read(path):
@@ -128,7 +159,8 @@ def lint(args) -> int:
         if not re.search(r"(путь|file|файл)[^\n]{0,80}(/|~)", text):
             warns.append("sha256 без пути к существующему файлу — проверь evidence")
 
-    for pm in PATH_RE.finditer(body):
+    scan_body = URL_RE.sub(" ", body)
+    for pm in PATH_RE.finditer(scan_body):
         p = pm.group("path").rstrip(").,«»\"'")
         if p.startswith("~/"):
             p = os.path.expanduser(p)
@@ -138,6 +170,29 @@ def lint(args) -> int:
                 warns.append("ссылка не найдена на диске: %s" % p)
         elif not os.path.exists(p):
             warns.append("ссылка не найдена на диске: %s" % p)
+
+    # Путь без репозитория — не доказательство (дефект, названный ЦУ 2026-12-10):
+    # получатель читает «docs/reports/x.md» как путь СВОЕГО репо и упирается в
+    # «файла нет». Требуем явный корень репо; отказ, а не предупреждение.
+    scan = URL_RE.sub(" ", body)
+    for rm in REL_PATH_RE.finditer(scan):
+        rel = rm.group("rel").rstrip(").,«»\"'")
+        # уже подписано корнем репо (~/..., /home/..., /абс)? тогда не наш случай
+        start = rm.start("rel")
+        prefix = scan[max(0, start - 3):start]
+        if prefix.endswith(("~/", "/")):
+            continue
+        found = [os.path.join(root, rel) for root in _repo_roots()
+                 if os.path.exists(os.path.join(root, rel))]
+        if found:
+            fails.append(
+                "путь без репо: «%s» — есть в %s; пиши полный путь с корнем "
+                "(например ~/dotfiles/%s), иначе получатель прочтёт его в своём "
+                "репо и не найдёт" % (rel, found[0], rel))
+        else:
+            fails.append(
+                "путь не проверяем: «%s» не найден ни в одном известном репо — "
+                "укажи полный путь с корнем или пометь зону как чужую" % rel)
 
     for w in warns:
         print("WARN lint-letter: %s" % w)
