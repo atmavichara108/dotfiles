@@ -208,9 +208,10 @@ class ReportWriter:
         with open(files[-1], encoding="utf-8") as fh:
             return json.load(fh)
 
-    def write_matrix_from_disk(self, path="matrix.md"):
+    def write_matrix_from_disk(self, path="matrix.md", source_dir=None):
         rows = []
-        for d in sorted(self.results_dir.iterdir()):
+        source = Path(source_dir).expanduser() if source_dir else self.results_dir
+        for d in sorted(source.iterdir()):
             if not d.is_dir() or d.name == "sandbox":
                 continue
             files = sorted(d.glob("20*.json"))
@@ -218,13 +219,14 @@ class ReportWriter:
                 continue
             with open(files[-1], encoding="utf-8") as fh:
                 rows.append(json.load(fh))
-        return self.write_matrix(rows, path)
+        return self.write_matrix(rows, path, source_dir=source_dir)
 
-    def write_matrix(self, rows, path="matrix.md"):
+    def write_matrix(self, rows, path="matrix.md", source_dir=None):
         lines = [
             "# Матрица бенчей v0.3",
             "",
-            f"<!-- АВТОГЕНЕРАЦИЯ: tools/bench/runner.py matrix; источник отчётов: {self.results_dir} -->",
+            f"<!-- АВТОГЕНЕРАЦИЯ: tools/bench/runner.py matrix; источник отчётов: "
+            f"{str(Path(source_dir).expanduser()) if source_dir else self.results_dir} -->",
             "",
             "| модель | квота | задач | способность | измерено | канал (потери/попытки) | strict | PASS | partial | faithfulness | F4 | cost |",
             "|---|---|---|---|---|---|---|---|---|---|---|---|",

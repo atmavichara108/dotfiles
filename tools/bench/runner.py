@@ -413,6 +413,8 @@ def main():
     mtx = sub.add_parser("matrix", help="Собрать matrix.md из отчётов на диске")
     mtx.add_argument("--out", default=None,
                      help="куда писать (по умолчанию ~/.local/state/opencode/bench/matrix.md)")
+    mtx.add_argument("--state", default=None,
+                     help="каталог с отчётами (по умолчанию — каталог состояния)")
 
     plan_parser = sub.add_parser("plan", help="План прогона: present/ABSENT по пулу")
     plan_parser.add_argument("--pool", required=True,
@@ -466,7 +468,8 @@ def main():
         return 0
 
     if args.command == "matrix":
-        p = reporter.write_matrix_from_disk(args.out or "matrix.md")
+        p = reporter.write_matrix_from_disk(args.out or "matrix.md",
+                                            source_dir=args.state)
         print(p)
         return 0
 
