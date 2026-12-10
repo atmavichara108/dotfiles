@@ -367,10 +367,17 @@ cmd_ack() {
   fi
   # Факт снятия на диске (переживает смерть хода: пинг-письмо-снято-отчёта-нет)
   local stamp; stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  printf '{"ts":"%s","sid":"%s","moved":%d,"letters":"%s"}\n' \
+  if printf '{"ts":"%s","sid":"%s","moved":%d,"letters":"%s"}\n' \
     "$stamp" "$sid" "$moved" "${ids# }" \
-    >> "$HOME/.local/state/ship-mail/acks.jsonl" 2>/dev/null || true
-  echo "ACK $moved"
+    >> "$HOME/.local/state/ship-mail/acks.jsonl" 2>/dev/null; then
+    echo "ACK $moved"
+  else
+    # Письмо снято, но след в журнале не записался. Код 0: снятие состоялось
+    # (иначе вызывающий решит «не снято» и попробует ещё раз — двойное снятие).
+    # Текст обязан это сказать: «ACK» без оговорки читался бы как полный успех
+    # (ЦУ/Spellmaster, заявка №27).
+    echo "ACK $moved (письмо снято; след в журнале НЕ записан)"
+  fi
 }
 
 cmd_status() {
