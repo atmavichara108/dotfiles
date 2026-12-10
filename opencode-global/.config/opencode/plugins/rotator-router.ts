@@ -4,7 +4,8 @@
 // волт docs/specs/rotator-v2-routing-core.md §6–7).
 //
 // Источники (только чтение): pool.json (жёсткий фильтр enabled), admission.json
-// (только admitted), routing.yaml (класс/роль → кандидаты, порядок = failover).
+// (admitted — все классы; partial — только классы из allowed_roles),
+// routing.yaml (класс/роль → кандидаты, порядок = failover).
 // Секретов не читаем; журнал — только мета (redacted:true).
 //
 // Принцип: плагин применяет решение таблицы, не изобретает его. Любая ошибка
@@ -145,15 +146,47 @@ function loadRouting(): Routing | null {
   }
 }
 
-function admission(): Set<string> {
-  const out = new Set<string>()
+// Допуск: admitted — все классы; partial — только те, что в allowed_roles.
+// Раньше плагин брал только `admitted`, и четыре честных `partial`-модели
+// (step-5-preview, kimi-k3.1-pro, GLM, Hy4) физически не попадали в выбор:
+// в каждом классе оставались три кандидата, и хеш-разнообразие крутило слабую
+// 35B-A3B по всем сессиям (дефект 10.12, карта глюков п.21).
+type AdmissionEntry = { roles: string[] | null, context: number | null }
+type Admission = Map<string, AdmissionEntry>
+
+function admission(): Admission {
+  const out: Admission = new Map()
   const d = readJson(join(ROUTING_DIR, "admission.json"))
   for (const m of d?.models ?? []) {
-    if (m?.status === "admitted" && m.provider && m.model) {
-      out.add(`${m.provider}\u0000${m.model}`)
-    }
+    try {
+      if (!m?.provider || !m?.model) continue
+      const status = String(m.status ?? "")
+      if (status !== "admitted" && status !== "partial") continue
+      const roles = Array.isArray(m.allowed_roles)
+        ? m.allowed_roles.map((r: unknown) => String(r))
+        : null
+      // partial без явных ролей не допускаем: неясный допуск = недопуск.
+      if (status === "partial" && (!roles || roles.length === 0)) continue
+      const ctx = Number(m.context)
+      out.set(`${m.provider}\u0000${m.model}`, {
+        roles,
+        context: Number.isFinite(ctx) && ctx > 0 ? ctx : null,
+      })
+    } catch { /* строка битая — пропускаем, остальные работают */ }
   }
   return out
+}
+
+function permits(admitted: Admission, provider: string, model: string, cls: string): boolean {
+  const entry = admitted.get(`${provider}\u0000${model}`)
+  if (!entry) return false
+  return !entry.roles || entry.roles.includes(cls)
+}
+
+// Контекст модели в токенах: null = не измерен. Неизмеренный контекст нельзя
+// считать большим — иначе сессия уезжает на 32k-модель и падает в компакцию.
+function contextOf(admitted: Admission, provider: string, model: string): number | null {
+  return admitted.get(`${provider}\u0000${model}`)?.context ?? null
 }
 
 function poolEnabled(): (provider: string, model: string) => boolean {
@@ -197,12 +230,12 @@ function pickOffset(agentKey: string, cls: string, len: number): number {
 function pickCandidates(
   routing: Routing,
   role: string,
-  admitted: Set<string>,
+  admitted: Admission,
   enabled: (p: string, m: string) => boolean,
 ): Candidate[] {
   const list = routing.candidates[role] ?? routing.candidates[routing.defaultRole] ?? []
   return list.filter((c) =>
-    admitted.has(`${c.provider}\u0000${c.model}`) &&
+    permits(admitted, c.provider, c.model, role) &&
     enabled(c.provider, c.model) &&
     !isDegraded(c.provider) &&
     !isQuarantined(c.provider, c.model),
@@ -395,12 +428,19 @@ export default Plugin.define({
         const providerID = String(model.providerID ?? "")
         if (!providerID) return
         const cheap = (routing?.candidates["fast"] ?? []).find(
-          (c) => c.provider === providerID && admitted.has(`${c.provider}\u0000${c.model}`) && enabled(c.provider, c.model),
+          (c) => c.provider === providerID && permits(admitted, c.provider, c.model, "fast") && enabled(c.provider, c.model),
         )
         if (cheap && cheap.model !== model.id) {
-          ev.model = { providerID, id: cheap.model }
-          // D5: проба факта — видно в логе сервера, что мутация применилась
-          log("model.resolve kind=", ev.kind, "→", providerID, cheap.model)
+          // Компакция и заголовки НЕ уходят на модель с меньшим окном (дефект 10.12:
+          // сессия на 1M переключалась на 32k-модель и падала в компакцию).
+          // Оба контекста должны быть известны и не уменьшаться.
+          const ctxNow = contextOf(admitted, providerID, model.id)
+          const ctxCheap = contextOf(admitted, cheap.provider, cheap.model)
+          if (ctxNow !== null && ctxCheap !== null && ctxCheap >= ctxNow) {
+            ev.model = { providerID, id: cheap.model }
+            // D5: проба факта — видно в логе сервера, что мутация применилась
+            log("model.resolve kind=", ev.kind, "→", providerID, cheap.model)
+          }
         }
       } catch (e) {
         log("model.resolve: деградация", String(e))
