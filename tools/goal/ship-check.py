@@ -376,6 +376,11 @@ def check_layers():
         add(False, "канон Р-Д-090", "нет общего AGENTS.md")
         add(False, "канон Р-Д-091", "нет общего AGENTS.md")
 
+    # 34-я и 35-я: приборы обязаны КУСАТЬСЯ, а не только соглашаться (Spellmaster,
+    # заявки №14/№16). Живой обход слоёв остаётся за 33-й — дубль не делаем.
+    skills_check_bites()
+    pilotcut_check_bites()
+
 
 def goal_files(directory, aggregate=None):
     """Файлы целей: каталог goals/*.json плюс агрегат Р-039 (он вне каталога)."""
@@ -505,10 +510,15 @@ def skill_path_violations(layers):
     return out
 
 
-def untracked_skills():
-    """Скиллы на диске, которых нет в origin/main своего репозитория (ЦУ 09.12)."""
+def untracked_skills(layers=None):
+    """Скиллы на диске, которых нет в origin/<ветка> своего репозитория (ЦУ 09.12).
+
+    `layers` — параметр, а не только модульный список: самопроверка 34-й строки
+    подаёт фикстуру аргументом. Подмена глобальной переменной из теста —
+    костыль, и он не должен становиться образцом (Spellmaster, заявка №14).
+    """
     out = []
-    for layer, directory, repo, prefix in SKILL_REPOS:
+    for layer, directory, repo, prefix in (SKILL_REPOS if layers is None else layers):
         if not os.path.isdir(directory):
             continue
         if not (os.path.isdir(os.path.join(repo, ".git"))
@@ -527,6 +537,129 @@ def untracked_skills():
 
 
 SANDBOX = None
+
+
+def skills_check_bites():
+    """34-я строка: проверка durability скиллов КУСАЕТСЯ (негативный прогон).
+
+    Три исхода, а не один rc (условие 3): неотслеживаемый назван по имени,
+    отслеживаемый не назван, репозиторий без .git даёт строку, а не тишину.
+    Фикстура — в tempfile, origin собирается локально через update-ref +
+    symbolic-ref: без сети, без remote, без записи в живые слои (условие 2).
+    Не собралось — FAIL с причиной, не молчаливый пропуск (условие 4).
+    Доказывает, что прибор кусается, а НЕ что он прав (условие 6).
+    """
+    root = tempfile.mkdtemp(prefix="shipcheck-skillprobe-")
+    try:
+        origin = os.path.join(root, "origin.git")
+        work = os.path.join(root, "work")
+        live = os.path.join(root, "live")
+        nogit = os.path.join(root, "nogit")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "probe", "GIT_AUTHOR_EMAIL": "p@p",
+               "GIT_COMMITTER_NAME": "probe", "GIT_COMMITTER_EMAIL": "p@p"}
+
+        def g(*args, cwd=None):
+            return subprocess.run(["git", "-C", cwd or work, *args], capture_output=True,
+                                  text=True, env=env)
+
+        subprocess.run(["git", "init", "-q", "--bare", origin], capture_output=True)
+        subprocess.run(["git", "init", "-q", work], capture_output=True)
+        os.makedirs(os.path.join(live, "в-гите"))
+        os.makedirs(os.path.join(live, "только-на-диске"))
+        os.makedirs(os.path.join(work, "skills", "в-гите"))
+        for d in ("в-гите", "только-на-диске"):
+            with open(os.path.join(live, d, "SKILL.md"), "w", encoding="utf-8") as fh:
+                fh.write("---\nname: probe\ndescription: probe\n---\n")
+        with open(os.path.join(work, "skills", "в-гите", "SKILL.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\nname: probe\ndescription: probe\n---\n")
+        g("add", "-A")
+        g("commit", "-q", "-m", "probe")
+        sha = g("rev-parse", "HEAD").stdout.strip()
+        if not sha:
+            add(False, "проверка скиллов кусается (негативный прогон)",
+                "фикстура не собралась: git commit не дал вершину")
+            return
+        # origin/main без remote: ссылка на локальную вершину + HEAD по умолчанию
+        g("update-ref", "refs/remotes/origin/main", sha)
+        g("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        # репозиторий без .git — для третьего исхода
+        os.makedirs(nogit, exist_ok=True)
+
+        real = untracked_skills([("проба", live, work, "skills")])
+        bare = untracked_skills([("проба", live, nogit, "skills")])
+        named_only_untracked = real == ["проба/только-на-диске"]
+        bare_reported = len(bare) == 1 and "база не объявлена" in bare[0]
+        ok = named_only_untracked and bare_reported
+        add(ok, "проверка скиллов кусается (негативный прогон)",
+            f"фикстура: неотслеживаемый {'назван' if named_only_untracked else 'НЕ назван'}, "
+            f"отслеживаемый {'не тронут' if named_only_untracked else 'ЗАДЕТ'}, "
+            f"репо без .git {'даёт строку' if bare_reported else 'МОЛЧИТ'}"
+            + ("" if ok else f" | факт: {real} / {bare}"))
+    except Exception as e:  # фикстура сломалась — это FAIL, а не пропуск
+        add(False, "проверка скиллов кусается (негативный прогон)",
+            f"фикстура не собралась: {type(e).__name__}: {e}")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def pilotcut_check_bites():
+    """35-я строка: прибор среза (pilot-cut) объявляет себя непригодным.
+
+    Фикстура — журнал из двух записей: одна без `layers` (история), вторая с
+    `layers` и потерей слоя. Прибор обязан сказать `СБОЙ` и
+    `ПАСПОРТ НЕПРИГОДЕН`, а не печатать числа молча. Код возврата — не
+    доказательство (отчёт не гейт): проверяем текст (заявка №16).
+    Путь журнала подставляется через PILOT_CUT_TELEMETRY — без правки живого
+    журнала и без подмены кода прибора.
+    """
+    pc = os.path.join(HOME, "dotfiles/tools/skills/pilot-cut.py")
+    if not os.path.isfile(pc):
+        add(False, "прибор среза кусается (негативный прогон)",
+            "нет instruments: tools/skills/pilot-cut.py")
+        return
+    root = tempfile.mkdtemp(prefix="shipcheck-pilotcut-")
+    try:
+        journal = os.path.join(root, "journal.jsonl")
+        rows = [
+            {"ts": 1765000000, "session_id": "ses_probe_a", "cwd": "/tmp/probe",
+             "context": "live", "skills": [{"name": f"s{i}", "layer": "global"}
+                                           for i in range(7)]},
+            {"ts": 1765000100, "session_id": "ses_probe_b", "cwd": "/tmp/probe",
+             "context": "live", "layers": ["global", "project"],
+             "skills": [{"name": "s1", "layer": "global"},
+                        {"name": "s2", "layer": "project"}]},
+        ]
+        with open(journal, "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        env = {**os.environ, "PILOT_CUT_TELEMETRY": journal}
+        p = subprocess.run([sys.executable, pc, "--post-fix"], capture_output=True,
+                           text=True, env=env)
+        text = (p.stdout or "") + (p.stderr or "")
+        saw_fail = "СБОЙ" in text
+        saw_unfit = "ПАСПОРТ НЕПРИГОДЕН" in text
+        # rc участвует: прибор — ГЕЙТ, приговор = 4 (ЦУ 10.12, дефект «кричит, но
+        # не кусается»). Проверка только текста зеленела на самом этом баге —
+        # доказано мутацией (Spellmaster, заявка №17).
+        healthy = os.path.join(root, "healthy.jsonl")
+        rows_ok = [{"ts": 1765000000, "session_id": "ses_probe_ok", "cwd": "/tmp/probe",
+                    "context": "live", "layers": ["global"],
+                    "skills": [{"name": f"s{i}", "layer": "global"} for i in range(7)]}]
+        with open(healthy, "w", encoding="utf-8") as fh:
+            for r in rows_ok:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        ph = subprocess.run([sys.executable, pc, "--post-fix"], capture_output=True,
+                            text=True, env={**os.environ, "PILOT_CUT_TELEMETRY": healthy})
+        ok = saw_fail and saw_unfit and p.returncode == 4 and ph.returncode == 0
+        add(ok, "прибор среза кусается (негативный прогон)",
+            f"испорченный журнал: СБОЙ {'есть' if saw_fail else 'НЕТ'}, "
+            f"ПАСПОРТ НЕПРИГОДЕН {'есть' if saw_unfit else 'НЕТ'}, rc={p.returncode} (нужен 4) | "
+            f"здоровый: rc={ph.returncode} (нужен 0)")
+    except Exception as e:
+        add(False, "прибор среза кусается (негативный прогон)",
+            f"фикстура не собралась: {type(e).__name__}: {e}")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def setup_sandbox():
