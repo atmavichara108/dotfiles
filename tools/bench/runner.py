@@ -297,7 +297,8 @@ def _aggregate(all_results, k, total_cost, model_id, caps, budget_hit, faith):
     # Дефект 10.12 (d3): error_rate=1.0 и 42/42 потерянных, а capability_pass
     # был True — «ERROR 0 и True рядом» тот же класс, что «ERROR 0 и error_rate».
     measured = [r for r in all_results
-                if any(a["status"] != "error" for a in r["attempts"])]
+                if r["status"] != "UNSUPPORTED"
+                and any(a["status"] != "error" for a in r["attempts"])]
     measured_tasks = len(measured)
     capability_pass = (measured_tasks > 0 and failed_attempts == 0
                        and total_fail == 0)

@@ -36,6 +36,15 @@ def _capability(rep):
             and rep.get("applicable_tasks", 0) > 0)
 
 
+def _capability_word(rep):
+    """Слово для колонки способности. «fail» и «не измерена» — разные вещи:
+    отказ маршрута при 0 доставленных попытках не говорит о способности ничего
+    (решение Кафедры 10.12 по d3: /v1/systemone — decision, не chat)."""
+    if "measured_tasks" in rep and int(rep.get("measured_tasks") or 0) == 0:
+        return "не измерена"
+    return "pass" if _capability(rep) else "fail"
+
+
 def _transport(rep):
     """(потеряно каналом, всего попыток) — из поля, иначе пересчётом."""
     t = rep.get("transport")
@@ -211,8 +220,8 @@ class ReportWriter:
             "",
             f"<!-- АВТОГЕНЕРАЦИЯ: tools/bench/runner.py matrix; источник отчётов: {self.results_dir} -->",
             "",
-            "| модель | квота | задач | способность | канал (потери/попытки) | strict | PASS | partial | faithfulness | F4 | cost |",
-            "|---|---|---|---|---|---|---|---|---|---|---|",
+            "| модель | квота | задач | способность | измерено | канал (потери/попытки) | strict | PASS | partial | faithfulness | F4 | cost |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for r in rows:
             f = r.get("faithfulness") or {}
@@ -220,7 +229,8 @@ class ReportWriter:
             lines.append(
                 f"| {r.get('model_id')} | {_quota(r.get('model_id'))} | "
                 f"{r.get('applicable_tasks', 0)}/{len(r.get('category_results', []))} | "
-                f"{'pass' if _capability(r) else 'fail'} | "
+                f"{_capability_word(r)} | "
+                f"{r.get('measured_tasks', '-')}/{r.get('applicable_tasks', 0)} | "
                 f"{lost}/{att} | {r.get('strict_pass')} | "
                 f"{r.get('total_pass', 0)} | {r.get('total_partial', 0)} | "
                 f"{f.get('verdict', 'n/a')} | "
