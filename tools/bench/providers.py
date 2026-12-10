@@ -162,7 +162,28 @@ def availability(model_id, declared, refresh=False):
 CONFIG = os.path.expanduser("~/.config/opencode/opencode.jsonc")
 
 
-def declared_models(path=CONFIG):
+def declared_models():
+    """Наша ручная декларация возможностей моделей: {model_id: {capabilities}}.
+
+    Каталог OpenCode бывает устаревшим (говорил «image», провайдер отвечал
+    «does not support image input»), поэтому приоритет у нашей декларации.
+    Файл необязателен: его нет — пустой словарь, и работает каталог как раньше.
+    Формат: {"models": {...}} или сразу {model_id: {...}}.
+    """
+    try:
+        with open(DECLARED, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    models = data.get("models", data)
+    if not isinstance(models, dict):
+        return {}
+    return {k: v for k, v in models.items() if isinstance(v, dict)}
+
+
+def declared_from_config(path=CONFIG):
     """Модели, объявленные в конфиге провайдеров: {provider/model: caps}.
 
     Нужно потому, что фоновый сервер OpenCode может отдавать устаревший каталог,
