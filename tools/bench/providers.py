@@ -39,6 +39,9 @@ PROVIDERS = {
     "nvidia": {"base": "https://integrate.api.nvidia.com/v1", "auth": "nvidia"},
     "opencode-go": {"base": "https://opencode.ai/inference/go/openai/v1",
                     "auth": "opencode-go"},
+    # адрес от Кафедры 10.12 (проверенный у провайдера, не угаданный);
+    # ключ в opencode.db: integration=zai, active=1
+    "zai": {"base": "https://api.z.ai/api/paas/v4", "auth": "zai"},
 }
 
 
