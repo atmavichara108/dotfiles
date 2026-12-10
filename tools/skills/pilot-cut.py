@@ -53,23 +53,47 @@ def sha12_file(path: str) -> str:
         return "?"
 
 
-def tool_state() -> str:
-    """Версия прибора: хеш файла + что лежит в origin/main. Без этого паспорт не воспроизводим."""
+def tool_state() -> list:
+    """Версия прибора: хеш файла, своя ветка и main — тремя разными фактами.
+
+    «Вне коммита» и «не влито в main» — разные вещи, и путать их нельзя
+    (замечание ЦУ 10.12): первое отправляет искать несохранённую правку, второе —
+    ждать выкладки. Поэтому печатаем оба сравнения отдельно.
+    """
     import subprocess
+
+    def blob_sha(ref: str):
+        import hashlib
+
+        r = subprocess.run(["git", "-C", REPO, "show", f"{ref}:{rel}"],
+                           capture_output=True)
+        if r.returncode != 0:
+            return None
+        return hashlib.sha256(r.stdout).hexdigest()[:12]
 
     h = sha12_file(SELF)
     rel = os.path.relpath(SELF, REPO)
-    blob = subprocess.run(["git", "-C", REPO, "show", f"origin/main:{rel}"],
-                          capture_output=True)
-    if blob.returncode == 0:
-        import hashlib
+    br = subprocess.run(["git", "-C", REPO, "rev-parse", "--abbrev-ref", "HEAD"],
+                        capture_output=True, text=True).stdout.strip() or "?"
+    head = blob_sha("HEAD")
+    main = blob_sha("origin/main")
 
-        h2 = hashlib.sha256(blob.stdout).hexdigest()[:12]
-        if h2 == h:
-            return f"pilot-cut.py sha256={h} — совпадает с origin/main"
-        return (f"pilot-cut.py sha256={h} (на диске) ≠ origin/main sha256={h2}"
-                " — правка ВНЕ КОММИТА: паспорт не воспроизводим до коммита")
-    return f"pilot-cut.py sha256={h} — в origin/main файла нет: паспорт не воспроизводим"
+    if head is None:
+        first = f"pilot-cut.py sha256={h} — в HEAD ({br}) файла нет: правка не закоммичена"
+    elif head == h:
+        first = f"pilot-cut.py sha256={h} — совпадает с HEAD ветки {br}"
+    else:
+        first = (f"pilot-cut.py sha256={h} (диск) ≠ HEAD {br} sha256={head}"
+                 " — незакоммиченная правка")
+
+    if main is None:
+        second = f"в origin/main файла нет: паспорт воспроизводим только из ветки {br}"
+    elif main == h:
+        second = "совпадает и с origin/main: паспорт воспроизводим"
+    else:
+        second = (f"в origin/main другое (sha256={main}): не влито, "
+                  f"паспорт воспроизводим только из ветки {br}")
+    return [first, second]
 
 
 def denominator() -> str:
@@ -267,7 +291,8 @@ def main() -> int:
 
     print("СРЕЗ ПИЛОТА СКИЛЛОВ")
     print("  паспорт:")
-    print(f"    {tool_state()}")
+    for line in tool_state():
+        print(f"    {line}")
     print(f"    {denominator()}")
     print(f"    {journal_state()}")
     print(f"    снимок: один проход по журналу, {len(all_rows)} пригодных записей")
