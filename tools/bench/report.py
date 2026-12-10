@@ -37,9 +37,15 @@ def _capability(rep):
 
 
 def _capability_word(rep):
-    """Слово для колонки способности. «fail» и «не измерена» — разные вещи:
-    отказ маршрута при 0 доставленных попытках не говорит о способности ничего
-    (решение Кафедры 10.12 по d3: /v1/systemone — decision, не chat)."""
+    """Слово для колонки способности. Три состояния — три разных слова
+    (решение Кафедры 10.12), иначе «нет прогона» читается как «не справилась»:
+
+    «прогона нет»  — applicable_tasks == 0 (проба/UNVERIFIED, бенча не было);
+    «не измерена»  — задачи есть, но ни одна попытка не дошла до модели;
+    «pass»/«fail»  — вердикт по доставленным попыткам.
+    """
+    if int(rep.get("applicable_tasks") or 0) == 0:
+        return "прогона нет"
     if "measured_tasks" in rep and int(rep.get("measured_tasks") or 0) == 0:
         return "не измерена"
     return "pass" if _capability(rep) else "fail"
@@ -230,7 +236,7 @@ class ReportWriter:
                 f"| {r.get('model_id')} | {_quota(r.get('model_id'))} | "
                 f"{r.get('applicable_tasks', 0)}/{len(r.get('category_results', []))} | "
                 f"{_capability_word(r)} | "
-                f"{r.get('measured_tasks', '-')}/{r.get('applicable_tasks', 0)} | "
+                f"{'—' if not int(r.get('applicable_tasks') or 0) else str(r.get('measured_tasks', '—')) + '/' + str(r.get('applicable_tasks', 0))} | "
                 f"{lost}/{att} | {r.get('strict_pass')} | "
                 f"{r.get('total_pass', 0)} | {r.get('total_partial', 0)} | "
                 f"{f.get('verdict', 'n/a')} | "
