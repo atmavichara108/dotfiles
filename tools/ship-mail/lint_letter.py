@@ -154,9 +154,12 @@ def lint(args) -> int:
     if args.to and not SID_RE.fullmatch(args.to):
         fails.append("to не полный sessionID: %s" % args.to)
 
-    for row in _sent_rows(SENT_LOG):
-        if row.get("ref") == args.ref:
-            fails.append("ref %s уже отправлен письмом %s" % (args.ref, row.get("id")))
+    # Пустой ref не сверяем: он совпадал с записями без ref и давал ложные
+    # «уже отправлен письмом <чужой id>» (дефект, названный ЦУ 2026-12-10).
+    if args.ref:
+        for row in _sent_rows(SENT_LOG):
+            if row.get("ref") == args.ref:
+                fails.append("ref %s уже отправлен письмом %s" % (args.ref, row.get("id")))
 
     body = _read(args.file) if args.file else sys.stdin.read()
     text = " ".join(body.split())
