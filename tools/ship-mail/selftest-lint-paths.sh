@@ -73,8 +73,23 @@ check quoted pass "LINT PASS"
 mk rel_missing "Волт: 01-Reference/model-cards/opencode/no-such-card.md"
 check rel_missing fail "путь без репо"
 
+# 8. Пустой ref: один отказ «ref пустой», без ссылок на чужие письма
+#    (дефект, названный ЦУ 2026-12-10: пустой ref считался отправленным).
+mk empty_ref "Просто письмо без ref."
+out=$(python3 "$LINT" --file "$TMP/empty_ref.md" --from "$FROM" --to "$TO" --title "selftest" 2>&1)
+rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "  ✗ empty_ref: ожидался FAIL, пришёл PASS"; fail=1
+elif printf '%s' "$out" | grep -q "уже отправлен письмом"; then
+  echo "  ✗ empty_ref: пустой ref сверяется с чужими письмами"; fail=1
+elif ! printf '%s' "$out" | grep -q "ref пустой"; then
+  echo "  ✗ empty_ref: отказ есть, но не назван «ref пустой»"; fail=1
+else
+  echo "  ✓ empty_ref: FAIL (ref пустой, без ложных ссылок)"
+fi
+
 if [ "$fail" -eq 0 ]; then
-  echo "SELFTEST PASS: 7 фикстур — гейт путей ведёт себя как заявлено"
+  echo "SELFTEST PASS: 8 фикстур — гейт путей ведёт себя как заявлено"
   exit 0
 fi
 echo "SELFTEST FAIL: см. ✗ выше"

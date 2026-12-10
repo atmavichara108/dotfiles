@@ -67,5 +67,5 @@ ship-mail.sh status <sid>         # unread/read
   `.1`/`.5` из версии модели путём не считаются;
 - строка со словом «пример» исключена — о самом дефекте надо уметь написать.
 
-Самопроверка класса: `bash tools/ship-mail/selftest-lint-paths.sh` (7 фикстур,
+Самопроверка класса: `bash tools/ship-mail/selftest-lint-paths.sh` (8 фикстур,
 rc=0 — гейт ведёт себя как заявлено).
