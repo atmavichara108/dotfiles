@@ -76,6 +76,10 @@ def _key(provider):
     return None
 
 
+DECLARED = os.environ.get("BENCH_DECLARED") or os.path.expanduser(
+    "~/.local/state/opencode/bench/declared-models.json")
+
+
 def _load_cache():
     try:
         with open(CACHE, encoding="utf-8") as f:
