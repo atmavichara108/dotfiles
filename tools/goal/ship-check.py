@@ -7,7 +7,8 @@
      гонка за пункт, маркеры финала, повреждённый файл);
   2) слои команд /loop — общий слой (~/.config/opencode), dotfiles и каждый проект
      с .opencode: старая версия (5 verify-циклов) или новая (пункты+маркеры);
-  3) практика: у закрытых пунктов живых целей есть evidence;
+  3) практика: у закрытых пунктов живых целей есть evidence; различимость
+     описаний скиллов (общий префикс не длиннее DESC_PREFIX_MAX);
   4) каноны Р-Д-090 (внутри общей цели — файл, не письма) и Р-Д-091
      (цель = чек-лист пунктов, маркеры финала) в AGENTS.md.
 
@@ -17,17 +18,50 @@
 Запуск:  python3 ~/dotfiles/tools/goal/ship-check.py [--json]
 """
 import argparse
+import tempfile
+import shutil
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 
 HOME = os.path.expanduser("~")
 GOAL = os.path.join(HOME, "dotfiles/tools/goal/goal.py")
 GLOBAL_CMD = os.path.join(HOME, ".config/opencode/command/loop.md")
 GLOBAL_AGENTS = os.path.join(HOME, ".config/opencode/AGENTS.md")
+SKILL_LAYERS = [
+    ("global", os.path.join(HOME, ".config/opencode/skills")),
+    ("dotfiles", os.path.join(HOME, "dotfiles/.opencode/skills")),
+]
+# Решение ЦУ (cu-lab-four-vars-1209-answer): описания скиллов должны различаться
+# в начале; длинный общий префикс = неразличимость на входе.
+DESC_PREFIX_MAX = 20
+# База разрешения путей для скиллов (урок EX-06): без объявленной базы проверка
+# ссылок даёт ложные FAIL — 11 из 11.
+REPO = os.path.join(HOME, "dotfiles")
+VAULT = os.path.join(HOME, "Projects/OpenCode-Vault")
+SSA = os.path.join(HOME, "Projects/SSA/control")
+EKSTASIS = os.path.join(HOME, "Projects/Ekstasis")
+# (слой, каталог скиллов, репозиторий, префикс пути в репозитории)
+SKILL_REPOS = [
+    ("global", os.path.join(HOME, ".config/opencode/skills"), REPO,
+     "opencode-global/.config/opencode/skills"),
+    ("dotfiles", os.path.join(REPO, ".opencode/skills"), REPO, ".opencode/skills"),
+    ("vault", os.path.join(VAULT, ".opencode/skills"), VAULT, ".opencode/skills"),
+    ("ssa", os.path.join(SSA, ".opencode/skills"), SSA, ".opencode/skills"),
+    ("ekstasis", os.path.join(EKSTASIS, ".opencode/skills"), EKSTASIS, ".opencode/skills"),
+]
+SKILL_PATH_BASES = {
+    # глобальные скиллы ссылаются и на волт (01-Reference, 04-Memory), и на код;
+    # `plugins/...` живёт в opencode-global/.config/opencode.
+    "global": [REPO, VAULT, SSA, os.path.join(REPO, "opencode-global/.config/opencode")],
+    "dotfiles": [REPO, VAULT, os.path.join(REPO, "opencode-global/.config/opencode")],
+}
+PATH_FILE_RE = __import__("re").compile(r"[A-Za-z0-9_./~-]+\.(?:md|py|ts|js|json|sh)\b")
 GOALS_DIR = os.path.join(HOME, ".local/state/opencode/goals")
 # Агрегат Р-039 живёт рядом с каталогом целей, а не внутри него: без него
 # проверка давала бы ложную гарантию «покрыты все цели» (УАС, 08.12).
@@ -57,8 +91,11 @@ def check_tool():
     if not os.path.exists(GOAL):
         add(False, "инструмент", f"нет {GOAL}")
         return
-    sid = "ses_shipcheck_tmp"
-    path = os.path.join(HOME, ".local/state/opencode/goals", f"{sid}.json")
+    # Уникальный sid и slug: параллельный запуск (я и другой агент) не должен
+    # затирать чужую временную цель — иначе проверка мигает ложными FAIL.
+    import uuid as _uuid
+    sid = f"ses_shipcheck_{os.getpid()}_{_uuid.uuid4().hex[:6]}"
+    path = os.path.join(GOALS_DIR, f"{sid}.json")
     if os.path.exists(path):
         os.unlink(path)
 
@@ -77,7 +114,7 @@ def check_tool():
         add(rc == 0, "инструмент: взять в работу", "start" if rc == 0 else out.strip()[:60])
 
         # гонка возможна только в ОБЩЕЙ цели: у сессий разные файлы целей
-        slug = "shipcheck-race"
+        slug = f"shipcheck-race-{os.getpid()}"
         s("share", slug, "--objective", "ship-check: гонка")
         run(["item", "add", "общий пункт", "--slug", slug, "--session", sid])
         run(["item", "start", "i1", "--slug", slug, "--session", sid])
@@ -85,7 +122,7 @@ def check_tool():
                        "--session", "ses_other"])
         add(rc == 4, "гейт гонки в общей цели (rc=4)",
             "отказ другой сессии" if rc == 4 else f"ПРОБЛЕМА: rc={rc}")
-        shared = os.path.join(HOME, ".local/state/opencode/goals", f"goal-{slug}.json")
+        shared = os.path.join(GOALS_DIR, f"goal-{slug}.json")
         for suffix in ("", ".lock"):
             if os.path.exists(shared + suffix):
                 os.unlink(shared + suffix)
@@ -121,13 +158,12 @@ def check_tool():
         add(rc == 0 and "shipcheck-vis" in out, "show видит общую цель",
             "перечисляет общие" if "shipcheck-vis" in out else "ПРОБЛЕМА: общей не видно")
         for suffix in ("", ".lock"):
-            p2 = os.path.join(HOME, ".local/state/opencode/goals",
-                              "goal-shipcheck-vis.json" + suffix)
+            p2 = os.path.join(GOALS_DIR, "goal-shipcheck-vis.json" + suffix)
             if os.path.exists(p2):
                 os.unlink(p2)
 
         # уборка tmp не трогает чужие файлы (дефект приёмки 08.12)
-        gdir = os.path.join(HOME, ".local/state/opencode/goals")
+        gdir = GOALS_DIR
         foreign = os.path.join(gdir, ".shipcheck-foreign.tmp")
         own = os.path.join(gdir, ".shipcheck-own.json.99999.tmp")
         import time as _t
@@ -154,9 +190,20 @@ def check_tool():
             "записан с источником" if rc == 0 else out[:60])
 
         rc2, out2 = s("item", "ls")
-        add("classifier_model" in out2 or "класс:" in out2 or "nemotron-3-nano" in out2,
-            "атрибуция classifier_model",
-            "видно, кто дал класс" if "nemotron" in out2 or "класс:" in out2 else out2[:80])
+        # Р-Д-092: имя модели классификатора живёт в таблице Ротатора. Проверяем
+        # два свойства: (1) без явной модели хардкода нет, источник виден;
+        # (2) с --classifier-model запись сохраняется.
+        named = ("classifier" in out2 or "от Ротатора" in out2)
+        hardcoded = "nemotron" in out2
+        s("item", "tier", "i2", "--tier", "reason", "--source", "classifier",
+          "--classifier-model", "p/expl")
+        rc3, out3 = s("item", "ls")
+        explicit_ok = "expl" in out3  # ls печатает короткое имя модели
+        add(named and explicit_ok and not hardcoded, "атрибуция classifier_model",
+            "источник виден, имя модели не хардкодится, явная модель сохраняется"
+            if named and explicit_ok and not hardcoded
+            else ("хардкод модели — нарушение Р-Д-092" if hardcoded
+                  else f"named={named} explicit={explicit_ok}: {out2[:60]}"))
 
         rc, out = s("item", "add", "большой контекст", "--tier", "reason",
                     "--context-heavy", "--min-context", "131072", "--no-vision")
@@ -250,6 +297,69 @@ def check_layers():
         f"целей {checked}, нарушений 0" if not violations
         else f"без evidence: {', '.join(violations[:5])}")
 
+    # различимость описаний скиллов (ЦУ 09.12)
+    dviol = desc_prefix_violations(SKILL_LAYERS)
+    add(not dviol, "различимость описаний скиллов",
+        "общий префикс ≤ %d символов" % DESC_PREFIX_MAX if not dviol
+        else "совпадающий префикс: " + ", ".join(
+            f"{a}/{b} ({n})" for _, a, b, n in dviol[:4]))
+
+    # ссылки в скиллах — только с объявленной базой (EX-06)
+    pviol = skill_path_violations(SKILL_LAYERS)
+    add(not pviol, "ссылки в скиллах разрешаются в своей базе",
+        f"проверены пути в {len(SKILL_LAYERS)} слоях, все найдены" if not pviol
+        else "не найдено: " + "; ".join(pviol[:4]))
+
+    # скилл на диске обязан быть в git (ЦУ 09.12: tg «не в git» при устаревшем HEAD)
+    ut = untracked_skills()
+    add(not ut, "скиллы на диске закоммичены (origin своей ветки)",
+        "все найдены в своих репозиториях" if not ut
+        else "нет в origin: " + ", ".join(ut[:5]))
+
+    # шапки памяти не отстают от тела (ЦУ 09.12). Логика ОДНА: инструмент
+    # tools/memory/header-check.py — тот же, что стоит в pre-commit волта.
+    # Своей копии правил в проверке нет, иначе приборы разъедутся.
+    hc = os.path.join(HOME, "dotfiles/tools/memory/header-check.py")
+    mem_dir = os.path.join(VAULT, "04-Memory")
+    if os.path.isfile(hc) and os.path.isdir(mem_dir):
+        p = subprocess.run([sys.executable, hc, "--dir", mem_dir],
+                           capture_output=True, text=True)
+        bad = [ln.strip() for ln in p.stdout.splitlines() if "шапка" in ln]
+        memo = "инструмент tools/memory/header-check.py, 04-Memory"
+        add(p.returncode == 0, "шапки памяти не отстают от тела",
+            f"{memo}: согласованы" if p.returncode == 0
+            else f"{memo}: отстают — " + "; ".join(bad[:4]))
+    else:
+        add(False, "шапки памяти не отстают от тела",
+            "нет инструмента header-check.py или каталога 04-Memory")
+
+    # проверка шапок обязана КУСАТЬСЯ — каждый прогон доказывает это сам (ЦУ 09.12).
+    # Тот же инструмент на нарочно испорченных данных: должен дать код 1 и сказать,
+    # что именно отстало; на здоровых — код 0. Молчаливо согласный прибор
+    # опаснее отсутствующего.
+    if os.path.isfile(hc):
+        neg = tempfile.mkdtemp(prefix="hdr-neg-")
+        pos = tempfile.mkdtemp(prefix="hdr-pos-")
+        try:
+            with open(os.path.join(neg, "x.md"), "w", encoding="utf-8") as fh:
+                fh.write("---\ntype: Memory\ntimestamp: 2026-01-01\n---\n\n"
+                         "## Ход 2026-06-06\nтело\n")
+            with open(os.path.join(pos, "x.md"), "w", encoding="utf-8") as fh:
+                fh.write("---\ntype: Memory\ntimestamp: 2026-06-06\n---\n\n"
+                         "## Ход 2026-06-06\nтело\n")
+            pn = subprocess.run([sys.executable, hc, "--dir", neg],
+                                capture_output=True, text=True)
+            pp = subprocess.run([sys.executable, hc, "--dir", pos],
+                                capture_output=True, text=True)
+            bit = ("шапка" in pn.stdout and "2026-01-01" in pn.stdout)
+            ok = pn.returncode == 1 and pp.returncode == 0 and bit
+            add(ok, "проверка шапок кусается (негативный прогон)",
+                f"испорченные: rc={pn.returncode} (нужен 1, назван файл и даты) | "
+                f"здоровые: rc={pp.returncode} (нужен 0)")
+        finally:
+            shutil.rmtree(neg, ignore_errors=True)
+            shutil.rmtree(pos, ignore_errors=True)
+
     # канон
     if os.path.exists(GLOBAL_AGENTS):
         text = open(GLOBAL_AGENTS, encoding="utf-8").read()
@@ -265,6 +375,11 @@ def check_layers():
     else:
         add(False, "канон Р-Д-090", "нет общего AGENTS.md")
         add(False, "канон Р-Д-091", "нет общего AGENTS.md")
+
+    # 34-я и 35-я: приборы обязаны КУСАТЬСЯ, а не только соглашаться (Spellmaster,
+    # заявки №14/№16). Живой обход слоёв остаётся за 33-й — дубль не делаем.
+    skills_check_bites()
+    pilotcut_check_bites()
 
 
 def goal_files(directory, aggregate=None):
@@ -297,7 +412,265 @@ def scan_practice(files):
     return checked, violations
 
 
+def skill_descriptions(directory):
+    """{имя: description} из SKILL.md каталога."""
+    out = {}
+    if not os.path.isdir(directory):
+        return out
+    for name in sorted(os.listdir(directory)):
+        f = os.path.join(directory, name, "SKILL.md")
+        try:
+            text = open(f, encoding="utf-8").read()
+        except OSError:
+            continue
+        m = re.search(r"^---\n(.*?)\n---", text, re.S)
+        fm = m.group(1) if m else ""
+        d = re.search(r"^description:\s*(.+)$", fm, re.M)
+        if d:
+            out[name] = d.group(1).strip()
+    return out
+
+
+def common_prefix_len(a, b):
+    n = 0
+    while n < min(len(a), len(b)) and a[n] == b[n]:
+        n += 1
+    return n
+
+
+def desc_prefix_violations(layers):
+    """[(слой, имя1, имя2, длина общего префикса)] для пар с префиксом > лимита."""
+    out = []
+    for layer, directory in layers:
+        skills = skill_descriptions(directory)
+        names = sorted(skills)
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                n = common_prefix_len(skills[a], skills[b])
+                if n > DESC_PREFIX_MAX:
+                    out.append((layer, a, b, n))
+    return out
+
+
+def default_branch(base):
+    """Ветка по умолчанию в origin репозитория (у Ekstasis — master)."""
+    r = subprocess.run(["git", "-C", base, "symbolic-ref", "--short",
+                        "refs/remotes/origin/HEAD"], capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip():
+        ref = r.stdout.strip()
+        return ref.split("/", 1)[1] if "/" in ref else ref
+    for cand in ("main", "master"):
+        chk = subprocess.run(["git", "-C", base, "rev-parse", "--verify", f"origin/{cand}"],
+                             capture_output=True)
+        if chk.returncode == 0:
+            return cand
+    return None
+
+
+def repo_has(base, relpath):
+    """Файл есть в origin/<ветка по умолчанию> репозитория (worktree — не доказательство)."""
+    if not (os.path.isdir(os.path.join(base, ".git")) or os.path.isfile(os.path.join(base, ".git"))):
+        return False
+    branch = default_branch(base)
+    if not branch:
+        return False
+    r = subprocess.run(["git", "-C", base, "cat-file", "-e", f"origin/{branch}:{relpath}"],
+                       capture_output=True)
+    return r.returncode == 0
+
+
+def skill_path_violations(layers):
+    """Ссылки на файлы из текстов скиллов, которые не разрешаются в своей базе."""
+    out = []
+    for layer, directory in layers:
+        bases = SKILL_PATH_BASES.get(layer, [REPO])
+        if not os.path.isdir(directory):
+            continue
+        for name in sorted(os.listdir(directory)):
+            f = os.path.join(directory, name, "SKILL.md")
+            try:
+                text = open(f, encoding="utf-8").read()
+            except OSError:
+                continue
+            for token in set(PATH_FILE_RE.findall(text)):
+                if any(ch in token for ch in "<>{}$*") or token.startswith("http"):
+                    continue  # плейсхолдеры/шаблоны/URL — не проверяем
+                if "/" not in token and not token.startswith(("~", "/")):
+                    continue  # голое имя файла — понятие, не путь
+                cands = [os.path.expanduser(token)] if token.startswith(("~", "/")) else []
+                cands += [os.path.join(b, token) for b in bases]
+                found = any(os.path.exists(c) for c in cands)
+                if not found:
+                    for b in bases:
+                        if repo_has(b, token):
+                            found = True
+                            break
+                if not found:
+                    out.append(f"{layer}/{name}: {token}")
+    return out
+
+
+def untracked_skills(layers=None):
+    """Скиллы на диске, которых нет в origin/<ветка> своего репозитория (ЦУ 09.12).
+
+    `layers` — параметр, а не только модульный список: самопроверка 34-й строки
+    подаёт фикстуру аргументом. Подмена глобальной переменной из теста —
+    костыль, и он не должен становиться образцом (Spellmaster, заявка №14).
+    """
+    out = []
+    for layer, directory, repo, prefix in (SKILL_REPOS if layers is None else layers):
+        if not os.path.isdir(directory):
+            continue
+        if not (os.path.isdir(os.path.join(repo, ".git"))
+                or os.path.isfile(os.path.join(repo, ".git"))):
+            out.append(f"{layer}: база не объявлена ({repo})")
+            continue
+        for name in sorted(os.listdir(directory)):
+            if not os.path.exists(os.path.join(directory, name, "SKILL.md")):
+                continue
+            rel = f"{prefix}/{name}/SKILL.md"
+            # только origin своей ветки: наличие в worktree durability не доказывает
+            if repo_has(repo, rel):
+                continue
+            out.append(f"{layer}/{name}")
+    return out
+
+
+SANDBOX = None
+
+
+def skills_check_bites():
+    """34-я строка: проверка durability скиллов КУСАЕТСЯ (негативный прогон).
+
+    Три исхода, а не один rc (условие 3): неотслеживаемый назван по имени,
+    отслеживаемый не назван, репозиторий без .git даёт строку, а не тишину.
+    Фикстура — в tempfile, origin собирается локально через update-ref +
+    symbolic-ref: без сети, без remote, без записи в живые слои (условие 2).
+    Не собралось — FAIL с причиной, не молчаливый пропуск (условие 4).
+    Доказывает, что прибор кусается, а НЕ что он прав (условие 6).
+    """
+    root = tempfile.mkdtemp(prefix="shipcheck-skillprobe-")
+    try:
+        origin = os.path.join(root, "origin.git")
+        work = os.path.join(root, "work")
+        live = os.path.join(root, "live")
+        nogit = os.path.join(root, "nogit")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "probe", "GIT_AUTHOR_EMAIL": "p@p",
+               "GIT_COMMITTER_NAME": "probe", "GIT_COMMITTER_EMAIL": "p@p"}
+
+        def g(*args, cwd=None):
+            return subprocess.run(["git", "-C", cwd or work, *args], capture_output=True,
+                                  text=True, env=env)
+
+        subprocess.run(["git", "init", "-q", "--bare", origin], capture_output=True)
+        subprocess.run(["git", "init", "-q", work], capture_output=True)
+        os.makedirs(os.path.join(live, "в-гите"))
+        os.makedirs(os.path.join(live, "только-на-диске"))
+        os.makedirs(os.path.join(work, "skills", "в-гите"))
+        for d in ("в-гите", "только-на-диске"):
+            with open(os.path.join(live, d, "SKILL.md"), "w", encoding="utf-8") as fh:
+                fh.write("---\nname: probe\ndescription: probe\n---\n")
+        with open(os.path.join(work, "skills", "в-гите", "SKILL.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\nname: probe\ndescription: probe\n---\n")
+        g("add", "-A")
+        g("commit", "-q", "-m", "probe")
+        sha = g("rev-parse", "HEAD").stdout.strip()
+        if not sha:
+            add(False, "проверка скиллов кусается (негативный прогон)",
+                "фикстура не собралась: git commit не дал вершину")
+            return
+        # origin/main без remote: ссылка на локальную вершину + HEAD по умолчанию
+        g("update-ref", "refs/remotes/origin/main", sha)
+        g("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        # репозиторий без .git — для третьего исхода
+        os.makedirs(nogit, exist_ok=True)
+
+        real = untracked_skills([("проба", live, work, "skills")])
+        bare = untracked_skills([("проба", live, nogit, "skills")])
+        named_only_untracked = real == ["проба/только-на-диске"]
+        bare_reported = len(bare) == 1 and "база не объявлена" in bare[0]
+        ok = named_only_untracked and bare_reported
+        add(ok, "проверка скиллов кусается (негативный прогон)",
+            f"фикстура: неотслеживаемый {'назван' if named_only_untracked else 'НЕ назван'}, "
+            f"отслеживаемый {'не тронут' if named_only_untracked else 'ЗАДЕТ'}, "
+            f"репо без .git {'даёт строку' if bare_reported else 'МОЛЧИТ'}"
+            + ("" if ok else f" | факт: {real} / {bare}"))
+    except Exception as e:  # фикстура сломалась — это FAIL, а не пропуск
+        add(False, "проверка скиллов кусается (негативный прогон)",
+            f"фикстура не собралась: {type(e).__name__}: {e}")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def pilotcut_check_bites():
+    """35-я строка: прибор среза (pilot-cut) объявляет себя непригодным.
+
+    Фикстура — журнал из двух записей: одна без `layers` (история), вторая с
+    `layers` и потерей слоя. Прибор обязан сказать `СБОЙ` и
+    `ПАСПОРТ НЕПРИГОДЕН`, а не печатать числа молча. Код возврата — не
+    доказательство (отчёт не гейт): проверяем текст (заявка №16).
+    Путь журнала подставляется через PILOT_CUT_TELEMETRY — без правки живого
+    журнала и без подмены кода прибора.
+    """
+    pc = os.path.join(HOME, "dotfiles/tools/skills/pilot-cut.py")
+    if not os.path.isfile(pc):
+        add(False, "прибор среза кусается (негативный прогон)",
+            "нет instruments: tools/skills/pilot-cut.py")
+        return
+    root = tempfile.mkdtemp(prefix="shipcheck-pilotcut-")
+    try:
+        journal = os.path.join(root, "journal.jsonl")
+        rows = [
+            {"ts": 1765000000, "session_id": "ses_probe_a", "cwd": "/tmp/probe",
+             "context": "live", "skills": [{"name": f"s{i}", "layer": "global"}
+                                           for i in range(7)]},
+            {"ts": 1765000100, "session_id": "ses_probe_b", "cwd": "/tmp/probe",
+             "context": "live", "layers": ["global", "project"],
+             "skills": [{"name": "s1", "layer": "global"},
+                        {"name": "s2", "layer": "project"}]},
+        ]
+        with open(journal, "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        env = {**os.environ, "PILOT_CUT_TELEMETRY": journal}
+        p = subprocess.run([sys.executable, pc, "--post-fix"], capture_output=True,
+                           text=True, env=env)
+        text = (p.stdout or "") + (p.stderr or "")
+        saw_fail = "СБОЙ" in text
+        saw_unfit = "ПАСПОРТ НЕПРИГОДЕН" in text
+        add(saw_fail and saw_unfit, "прибор среза кусается (негативный прогон)",
+            f"фикстура 2 записи: СБОЙ {'есть' if saw_fail else 'НЕТ'}, "
+            f"ПАСПОРТ НЕПРИГОДЕН {'есть' if saw_unfit else 'НЕТ'} (rc={p.returncode})")
+    except Exception as e:
+        add(False, "прибор среза кусается (негативный прогон)",
+            f"фикстура не собралась: {type(e).__name__}: {e}")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def setup_sandbox():
+    """Изолированный каталог целей на прогон: живые сайдкары сессий не влияют.
+
+    Без этого проверка флакует: параллельная сессия пишет свою цель, а проверки
+    читают общий каталог и видят чужое состояние (инцидент 09.12: 18 FAIL, затем
+    31/31 подряд).
+    """
+    global SANDBOX, GOALS_DIR, GOALS_AGGREGATE
+    SANDBOX = tempfile.mkdtemp(prefix="shipcheck-sandbox-")
+    os.environ["GOAL_STATE_DIR"] = SANDBOX
+    GOALS_DIR = os.path.join(SANDBOX, "goals")
+    GOALS_AGGREGATE = os.path.join(SANDBOX, "goal.json")
+    os.makedirs(GOALS_DIR, exist_ok=True)
+    return SANDBOX
+
+
+def teardown_sandbox():
+    if SANDBOX and os.path.isdir(SANDBOX):
+        shutil.rmtree(SANDBOX, ignore_errors=True)
+
+
 def main():
+    sandbox = setup_sandbox()
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
@@ -310,6 +683,34 @@ def main():
         print(json.dumps({"rows": rows, "ok": not bad}, ensure_ascii=False, indent=2))
     else:
         print("═" * 78)
+        base_rev = subprocess.run(["git", "-C", os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__)))), "rev-parse", "--short",
+            "origin/main"], capture_output=True, text=True).stdout.strip() or "?"
+        import hashlib as _h
+        inputs = {
+            "AGENTS.md": os.path.join(HOME, ".config/opencode/AGENTS.md"),
+            "loop.md(global)": os.path.join(HOME, ".config/opencode/command/loop.md"),
+            "loop.md(dotfiles)": os.path.join(HOME, "dotfiles/.opencode/command/loop.md"),
+            "goal.py": GOAL,
+        }
+        ih = []
+        for label, path in inputs.items():
+            try:
+                ih.append(f"{label}={_h.sha256(open(path, 'rb').read()).hexdigest()[:10]}")
+            except OSError:
+                ih.append(f"{label}=нет")
+        print(f"паспорт: база origin/main={base_rev} | "
+              f"дата={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} | "
+              f"песочница={sandbox} | проверок={len(rows)}")
+        print("входы: " + " | ".join(ih))
+        try:
+            shared_now = sorted(n for n in os.listdir(GOALS_DIR)
+                                if n.startswith("goal-") and n.endswith(".json"))
+            tmp_now = [n for n in os.listdir(GOALS_DIR) if n.endswith(".tmp")]
+        except OSError:
+            shared_now, tmp_now = [], []
+        print(f"песочница: общих целей={len(shared_now)} "
+              f"{shared_now if shared_now else ''} | tmp-файлов={len(tmp_now)}")
         for r in rows:
             print(f"  {'PASS' if r['ok'] else 'FAIL'}  {r['area']:<44} {r['detail']}")
         print("═" * 78)
@@ -319,6 +720,7 @@ def main():
             print("«гейт»/«маркер» — инструмент goal.py старой версии в этом дереве.")
         else:
             print(f"ИТОГ: PASS по всем {len(rows)} проверкам — механика единообразна.")
+    teardown_sandbox()
     return 0 if not bad else 1
 
 

@@ -32,7 +32,7 @@ import sqlite3
 import sys
 from collections import Counter
 
-TELEMETRY = os.path.expanduser(
+TELEMETRY = os.environ.get("PILOT_CUT_TELEMETRY") or os.path.expanduser(
     "~/.local/state/opencode/telemetry/skills-visible.jsonl"
 )
 DB = os.path.expanduser("~/.local/share/opencode/opencode.db")
