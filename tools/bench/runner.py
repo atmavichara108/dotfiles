@@ -292,7 +292,15 @@ def _aggregate(all_results, k, total_cost, model_id, caps, budget_hit, faith):
                           if a["status"] != "error" and not a.get("ok"))
     retried = sum(1 for r in all_results for a in r["attempts"] if a.get("retried"))
     transport_tasks = sum(1 for r in all_results if r["any_error"])
-    capability_pass = failed_attempts == 0 and total_fail == 0
+    # Способность меряется только там, где попытка ДОШЛА до модели: задача, у
+    # которой все попытки — транспорт (канал/endpoint), не измерена вовсе.
+    # Дефект 10.12 (d3): error_rate=1.0 и 42/42 потерянных, а capability_pass
+    # был True — «ERROR 0 и True рядом» тот же класс, что «ERROR 0 и error_rate».
+    measured = [r for r in all_results
+                if any(a["status"] != "error" for a in r["attempts"])]
+    measured_tasks = len(measured)
+    capability_pass = (measured_tasks > 0 and failed_attempts == 0
+                       and total_fail == 0)
 
     return {
         "model_id": model_id,
@@ -312,6 +320,10 @@ def _aggregate(all_results, k, total_cost, model_id, caps, budget_hit, faith):
         "error_rate": (transport_attempts / attempts) if attempts else 0.0,
         "failed_attempts": failed_attempts,
         "capability_pass": bool(applicable) and capability_pass,
+        "measured_tasks": measured_tasks,
+        "capability_reason": (None if capability_pass else
+                              ("способность не измерена: ни одна попытка не дошла до модели"
+                               if measured_tasks == 0 else "провал/неприменимость задач")),
         "transport": {"lost_attempts": transport_attempts,
                       "attempts": attempts,
                       "tasks_affected": transport_tasks,
