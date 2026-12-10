@@ -638,9 +638,23 @@ def pilotcut_check_bites():
         text = (p.stdout or "") + (p.stderr or "")
         saw_fail = "СБОЙ" in text
         saw_unfit = "ПАСПОРТ НЕПРИГОДЕН" in text
-        add(saw_fail and saw_unfit, "прибор среза кусается (негативный прогон)",
-            f"фикстура 2 записи: СБОЙ {'есть' if saw_fail else 'НЕТ'}, "
-            f"ПАСПОРТ НЕПРИГОДЕН {'есть' if saw_unfit else 'НЕТ'} (rc={p.returncode})")
+        # rc участвует: прибор — ГЕЙТ, приговор = 4 (ЦУ 10.12, дефект «кричит, но
+        # не кусается»). Проверка только текста зеленела на самом этом баге —
+        # доказано мутацией (Spellmaster, заявка №17).
+        healthy = os.path.join(root, "healthy.jsonl")
+        rows_ok = [{"ts": 1765000000, "session_id": "ses_probe_ok", "cwd": "/tmp/probe",
+                    "context": "live", "layers": ["global"],
+                    "skills": [{"name": f"s{i}", "layer": "global"} for i in range(7)]}]
+        with open(healthy, "w", encoding="utf-8") as fh:
+            for r in rows_ok:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        ph = subprocess.run([sys.executable, pc, "--post-fix"], capture_output=True,
+                            text=True, env={**os.environ, "PILOT_CUT_TELEMETRY": healthy})
+        ok = saw_fail and saw_unfit and p.returncode == 4 and ph.returncode == 0
+        add(ok, "прибор среза кусается (негативный прогон)",
+            f"испорченный журнал: СБОЙ {'есть' if saw_fail else 'НЕТ'}, "
+            f"ПАСПОРТ НЕПРИГОДЕН {'есть' if saw_unfit else 'НЕТ'}, rc={p.returncode} (нужен 4) | "
+            f"здоровый: rc={ph.returncode} (нужен 0)")
     except Exception as e:
         add(False, "прибор среза кусается (негативный прогон)",
             f"фикстура не собралась: {type(e).__name__}: {e}")
