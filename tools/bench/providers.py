@@ -65,7 +65,21 @@ def _key(provider):
         finally:
             con.close()
         if row and row[0]:
-            return str(row[0])
+            raw = str(row[0]).strip()
+            # В credential value — JSON вида {"type": "api", "key": "…"}, а не
+            # голый ключ. Отдать его целиком в заголовок = «Bearer {"type":…}»
+            # → 401 (Кафедра 10.12, repro на zai). Извлекаем поле ключа.
+            if raw.startswith("{"):
+                try:
+                    obj = json.loads(raw)
+                except json.JSONDecodeError:
+                    obj = None
+                if isinstance(obj, dict):
+                    for field in ("key", "api_key", "apiKey", "token", "value"):
+                        val = obj.get(field)
+                        if isinstance(val, str) and val:
+                            return val
+            return raw
     except Exception:
         pass  # база недоступна/схема другая — пробуем старый путь
     try:
