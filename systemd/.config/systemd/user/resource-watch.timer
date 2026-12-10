@@ -1,0 +1,10 @@
+[Unit]
+Description=resource-watch каждые 30 минут (диск 94% обнаружился случайно)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

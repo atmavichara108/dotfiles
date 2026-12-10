@@ -1,0 +1,8 @@
+[Unit]
+Description=resource-watch — сторож заполнения дисков (порог 85%)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/dotfiles/tools/resource-watch/resource-watch.py --threshold 85
+StandardOutput=journal
+StandardError=journal
