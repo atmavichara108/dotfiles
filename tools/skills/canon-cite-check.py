@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
-"""canon-cite-check — канон ссылается на номер, реестр знает, что под ним.
+"""canon-cite-check — ссылка канона разрешается в СВОЁМ слое реестра.
 
-Класс дефекта (10.12.2026): в `AGENTS.md` появился блок «Р-122», а в реестре
-решений `Р-122` уже занят другим решением (пропуски Р-063/Р-095, 23.11).
-Ссылка с номером при этом выглядит правильной — и ведёт на чужое правило.
+Класс дефекта (10.12.2026): в `AGENTS.md` стоял номер «Р-122», а в реестре решений
+под этим номером — другое правило. Причина глубже: в Корабле ДВА реестра —
+`Р-NNN` (слой A, `01-Policies/decisions-registry.md`) и `Р-Д-NNN` (слой D,
+`docs/org/decision-registry.md`). Ссылка без слоя разрешается неоднозначно, а
+ссылка чужого слоя — молча ведёт на чужое правило.
 
-Что проверяет (только проверяемое, без догадок):
-  1. каждый номер, на который ссылается канон, ЕСТЬ в реестре;
-  2. ни один номер не заведён в реестре дважды (две записи с одним номером);
-  3. печатает карту «ссылка → строка реестра», чтобы человек увидел, ТО ЖЕ это
-     правило или чужое. Семантику прибор не судит — и это проверено, а не
-     отговорка: эвристика «общие значимые слова» прогнана на 12 живых ссылках и
-     дала 5 подозрений, из которых 3 — нормальные упоминания в прозе. Ложное
-     красное хуже отсутствия проверки (10.12), поэтому смысл остаётся за человеком,
-     а прибор отвечает только за наличие и дубли.
+Что проверяется:
+  1. каждая ссылка разрешается в реестре СВОЕГО слоя (Р-Д-* → D, Р-* → A);
+  2. номер не заведён дважды в одном реестре;
+  3. голый номер, существующий в ОБОИХ слоях, печатается как СВЕДЕНИЕ, а не
+     приговор: слои зеркалят номера (Р-028 в A и Р-Д-028 в D — норма), поэтому
+     «нужен слой» не может быть гейтом: он горел бы всегда. Проверено на живых
+     данных — 5 из 12 ссылок; всегда-красный гейт отключают (10.12);
+  4. печатается карта «ссылка → запись реестра»: смысл сверяет человек.
+     Эвристика «общие слова» проверена и отклонена (5 подозрений на 12 ссылках,
+     3 ложных) — ложное красное хуже отсутствия проверки.
 
-Коды: 0 — все ссылки разрешаются и дублей нет; 4 — есть висячая ссылка или
-дубль (протокол §9 п.7: приговор меняет код возврата); 3 — нет файла.
+Коды: 0 — все ссылки разрешаются, дублей нет; 4 — ссылка не разрешается в своём
+слое или номер заведён дважды; 3 — нет файла.
+Чего прибор НЕ делает: не судит смысл (эвристика отклонена) и не считает
+зеркальность слоёв ошибкой.
 """
 from __future__ import annotations
 
@@ -26,9 +31,8 @@ import os
 import re
 import sys
 
-REF = re.compile(r"Р-(\d{3})")
-# Заголовок записи реестра: «- **Р-122 (2026-11-23)** — …»
-ENTRY = re.compile(r"^-\s+\*\*Р-(\d{3})\b", re.M)
+# Ссылка с необязательным слоем: Р-122 или Р-Д-094
+REF = re.compile(r"Р-(Д-)?(\d{3})")
 
 
 def sha12(path: str) -> str:
@@ -40,73 +44,91 @@ def sha12(path: str) -> str:
 
 
 def canon_refs(text: str) -> dict:
-    """Номер → список строк канона, где он упомянут (для читаемой карты)."""
+    """(слой, номер) → строки канона, где встречается."""
     out: dict = {}
     for i, line in enumerate(text.splitlines(), 1):
         for m in REF.finditer(line):
-            out.setdefault(m.group(1), []).append(i)
+            layer = m.group(1) or ""
+            out.setdefault((layer, m.group(2)), []).append(i)
     return out
 
 
-def registry_entries(text: str) -> dict:
-    """Номер → (строка, первая фраза записи). Дубли видны по списку строк."""
+# Запись реестра — только по ЕЁ форме, иначе упоминание в прозе/соседней строке
+# считается записью и даёт ложные «ДУБЛЬ»/«СЛОЙ?» (побеждено на живых данных:
+# 6 ложных дублей до ужесточения).
+ENTRY_A = re.compile(r"^- \*\*Р-(\d{3}) \(\d{4}-\d{2}-\d{2}\)\*\*")
+ENTRY_D = re.compile(r"^\|\s*Р-Д-(\d{3})\s*\|")
+
+
+def registry_entries(text: str, layer: str) -> dict:
+    """(слой, номер) → [(строка, начало записи)]. Только записи, не упоминания."""
     out: dict = {}
-    marks = list(ENTRY.finditer(text))
-    for i, m in enumerate(marks):
-        num = m.group(1)
-        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
-        body = " ".join(text[m.start():end].split())
-        out.setdefault(num, []).append((text[: m.start()].count("\n") + 1, body[:120]))
+    pat = ENTRY_D if layer else ENTRY_A
+    for i, line in enumerate(text.splitlines(), 1):
+        m = pat.match(line)
+        if not m:
+            continue
+        key = ("Д-" if layer else "", m.group(1))
+        out.setdefault(key, []).append((i, " ".join(line.split())[:110]))
     return out
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Проверка ссылок канона на реестр решений")
-    ap.add_argument("--canon", required=True, help="файл с канонами (AGENTS.md)")
-    ap.add_argument("--registry", required=True, help="реестр решений")
-    ap.add_argument("--max-map", type=int, default=12, help="сколько строк карты печатать")
+    ap = argparse.ArgumentParser(description="Слойная проверка ссылок канона")
+    ap.add_argument("--canon", required=True, help="файл канона (AGENTS.md)")
+    ap.add_argument("--reg-a", required=True, help="реестр слоя A (Р-NNN)")
+    ap.add_argument("--reg-d", required=True, help="реестр слоя D (Р-Д-NNN)")
+    ap.add_argument("--max-map", type=int, default=14)
     a = ap.parse_args()
 
-    for p in (a.canon, a.registry):
+    for p in (a.canon, a.reg_a, a.reg_d):
         if not os.path.isfile(p):
             print(f"нет файла: {p}", file=sys.stderr)
             return 3
 
-    canon = open(a.canon, encoding="utf-8").read()
-    reg = open(a.registry, encoding="utf-8").read()
-    refs = canon_refs(canon)
-    entries = registry_entries(reg)
+    refs = canon_refs(open(a.canon, encoding="utf-8").read())
+    ea = registry_entries(open(a.reg_a, encoding="utf-8").read(), layer=False)
+    ed = registry_entries(open(a.reg_d, encoding="utf-8").read(), layer=True)
 
-    print("ПРОВЕРКА ССЫЛОК КАНОНА")
-    print(f"  канон:    {a.canon} sha256={sha12(a.canon)}")
-    print(f"  реестр:   {a.registry} sha256={sha12(a.registry)}")
-    print(f"  ссылок в каноне: {len(refs)} | записей в реестре: {sum(len(v) for v in entries.values())}")
+    print("ПРОВЕРКА ССЫЛОК КАНОНА (по слоям)")
+    print(f"  канон:   {a.canon} sha256={sha12(a.canon)}")
+    print(f"  слой A:  {a.reg_a} sha256={sha12(a.reg_a)} записей={sum(len(v) for v in ea.values())}")
+    print(f"  слой D:  {a.reg_d} sha256={sha12(a.reg_d)} записей={sum(len(v) for v in ed.values())}")
+    print(f"  ссылок в каноне: {len(refs)}")
 
-    missing = [n for n in sorted(refs) if n not in entries]
-    dupes = {n: v for n, v in entries.items() if len(v) > 1}
-
-    print("\n  КАРТА «ссылка → запись реестра» (смысл сверяет человек):")
-    for n in sorted(refs)[: a.max_map]:
-        lines = ",".join(str(x) for x in refs[n][:3])
-        if n in entries:
-            ln, head = entries[n][0]
-            mark = "ДУБЛЬ" if len(entries[n]) > 1 else "     "
-            print(f"    {mark} Р-{n}: канон стр.{lines} → реестр стр.{ln}: {head[:90]}")
-        else:
-            print(f"    СБОЙ Р-{n}: канон стр.{lines} → В РЕЕСТРЕ НЕТ")
+    missing, dupes, ambiguous = [], [], []
+    print("\n  КАРТА «ссылка → запись» (смысл сверяет человек):")
+    for (layer, num), lines in sorted(refs.items())[: a.max_map]:
+        key = (layer, num)
+        reg = ed if layer else ea
+        name = f"Р-{layer}{num}"
+        where = "D" if layer else "A"
+        if key not in reg:
+            missing.append(name)
+            print(f"    СБОЙ {name}: канон стр.{lines[0]} → в реестре {where} НЕТ")
+            continue
+        ln, head = reg[key][0]
+        mark = "     "
+        if len(reg[key]) > 1:
+            dupes.append(name)
+            mark = "ДУБЛЬ"
+        if not layer and ("", num) in ea and ("Д-", num) in ed:
+            ambiguous.append(name)
+            mark = "СЛОЙ?"
+        print(f"    {mark} {name}: канон стр.{lines[0]} → реестр {where} стр.{ln}: {head[:80]}")
 
     print("\n  ИТОГ:")
     if missing:
-        print(f"    СБОЙ висячих ссылок: {len(missing)} — {', '.join('Р-' + n for n in missing)}")
+        print(f"    СБОЙ не разрешаются: {len(missing)} — {', '.join(missing)}")
     if dupes:
-        for n, v in sorted(dupes.items()):
-            print(f"    СБОЙ номер Р-{n} заведён {len(v)} раз: строки {[x[0] for x in v]}")
+        print(f"    СБОЙ заведены дважды: {', '.join(dupes)}")
+    if ambiguous:
+        print(f"    СВЕДЕНИЕ (не ошибка): номер есть в обоих слоях: {', '.join(ambiguous)}")
     if missing or dupes:
-        print("    ссылка с таким номером ведёт не туда, куда заявлено — канон брать нельзя")
-        print("    оговорка: совпадение СМЫСЛА прибор не проверяет, только наличие и дубли")
+        print("    ссылка ведёт не туда — канон брать нельзя")
         return 4
-    print("    OK все ссылки разрешаются, дублей номеров нет")
-    print("    оговорка: совпадение СМЫСЛА прибор не проверяет, только наличие и дубли")
+    print("    OK все ссылки разрешаются в своём слое, дублей нет")
+    print("    оговорка: совпадение СМЫСЛА прибор не проверяет (эвристика отклонена)")
     return 0
 
 
