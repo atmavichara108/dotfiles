@@ -38,8 +38,11 @@ SHA_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
 PATH_RE = re.compile(r"(?<![\w.-])(?P<path>(?:~/|/)(?:[\w.-]+/)+[\w.-]*)")
 # Репо-относительный путь (docs/reports/x.md, tools/a/b.py): без префикса репо
 # получатель угадывает, о каком репозитории речь, и упирается в «файла нет».
+# Расширение — только БУКВЫ 2–6 (дефект, названный ЦУ 2026-12-10): «…-3.5»,
+# «V4.1-Flash», «x.1» — это имена моделей, а не файлы; цифровое «расширение»
+# ловило их как пути и блокировало отправку писем с пинами.
 REL_PATH_RE = re.compile(
-    r"(?<![\w/~.-])(?P<rel>(?:[\w.-]+/)+[\w.-]+\.[A-Za-z0-9]{1,10})(?![\w/])")
+    r"(?<![\w/~.-])(?P<rel>(?:[\w.-]+/)+[\w.-]*\.[A-Za-z]{2,6})(?![\w/])")
 URL_RE = re.compile(r"\b[a-zA-Z][\w+.-]*://\S+")
 CONTINUE_RE = re.compile(r"после выполнения[^\n]{0,80}продолж", re.IGNORECASE)
 ACTION_RE = re.compile(r"(мандат|прошу|реализуй|исправь|нужно сделать|задача|диагности|докладывай|проверь|сделай)", re.IGNORECASE)
@@ -78,6 +81,29 @@ def _repo_roots() -> list:
             seen.add(r)
             uniq.append(r)
     return uniq
+
+
+def _repo_root_for(rel: str) -> str:
+    """Корень известного репо, в котором относительный путь «живёт».
+
+    Сначала проверяем два первых сегмента (`docs/org`), затем первый: `docs`
+    есть и в dotfiles, и в волте — подсказка должна вести в тот репо, где
+    структура реально совпадает, иначе подсказка врёт.
+    """
+    parts = rel.split("/")
+    roots = _repo_roots()
+    if len(parts) >= 2:
+        two = os.path.join(parts[0], parts[1])
+        for root in roots:
+            if os.path.isdir(os.path.join(root, two)):
+                return root
+    first = parts[0]
+    if not first:
+        return ""
+    for root in roots:
+        if os.path.isdir(os.path.join(root, first)):
+            return root
+    return ""
 
 
 def _read(path):
@@ -196,17 +222,29 @@ def lint(args) -> int:
         prefix = scan[max(0, start - 3):start]
         if prefix.endswith(("~/", "/")):
             continue
-        found = [os.path.join(root, rel) for root in _repo_roots()
+        found = [(root, os.path.join(root, rel)) for root in _repo_roots()
                  if os.path.exists(os.path.join(root, rel))]
         if found:
+            root, full = found[0]
             fails.append(
                 "путь без репо: «%s» — есть в %s; пиши полный путь с корнем "
-                "(например ~/dotfiles/%s), иначе получатель прочтёт его в своём "
-                "репо и не найдёт" % (rel, found[0], rel))
-        else:
+                "(например %s/%s), иначе получатель прочтёт его в своём "
+                "репо и не найдёт" % (rel, full, root, rel))
+        elif _repo_root_for(rel):
+            # Первый сегмент — реальный каталог известного репо (docs/, tools/,
+            # 01-Reference/): это явно попытка сослаться на свой файл, просто
+            # без корня или с сокращением. Отказ, как и для найденного пути.
+            hint_root = _repo_root_for(rel)
             fails.append(
-                "путь не проверяем: «%s» не найден ни в одном известном репо — "
-                "укажи полный путь с корнем или пометь зону как чужую" % rel)
+                "путь без репо: «%s» — начинается с каталога репо %s, но целиком "
+                "не найден; пиши полный путь с корнем (например %s/%s)"
+                % (rel, hint_root, hint_root, rel))
+        else:
+            # Ни файла, ни знакомого каталога: имя модели, пример, ссылка на
+            # внешний ресурс. Блокировать отправку нельзя — это не дефект пути.
+            warns.append(
+                "путь не проверяем: «%s» не найден ни в одном известном репо "
+                "(если это ссылка на файл — укажи корень)" % rel)
 
     for w in warns:
         print("WARN lint-letter: %s" % w)
