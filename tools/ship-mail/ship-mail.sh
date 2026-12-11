@@ -312,6 +312,9 @@ cmd_inbox() {
   # Тяжёлый срез идёт отдельно: tools/ship-mail/authors.py [--important|--measure].
   if [ -x "$(command -v python3)" ]; then
     python3 "$SELF_DIR/authors.py" --measure 2>/dev/null | head -2 || true
+    # Снято ack-пачкой: число факта, не догадка (ЦУ 11.12). Пачка = записи
+    # acks.jsonl с одинаковой секундой; письмо могло быть снято и не прочитано.
+    python3 "$SELF_DIR/acks-batch.py" 2>/dev/null || true
   fi
   while IFS= read -r f; do
     from="$(frontmatter_field "$f" from)"
