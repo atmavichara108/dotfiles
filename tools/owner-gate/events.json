@@ -170,6 +170,15 @@
         "ask_choice"
       ],
       "canon_ref": "слово владельца 2026-12-02 (basis: quoted); И-44 (заморозка linaliapi 14.10, «mcode.jsonc не тронут»); УАС uas-bagfix-anymodel-mcode-gap-1203"
+    },
+    {
+      "id": "permapark.crm-secret",
+      "title": "Секрет PermaPark (CRM/TG)",
+      "trigger": "нужен ключ API EspoCRM или токен бота PermaPark",
+      "tools": [
+        "ask_secret"
+      ],
+      "canon_ref": "Р-108: секреты — файлом 600, не перепиской"
     }
   ]
 }
