@@ -385,6 +385,14 @@ def check_layers():
         "файлов с маркерами 0" if not merge_marks
         else "маркеры: " + ", ".join(merge_marks[:4]))
 
+    # 37-я: исполняемые скрипты в origin/main не должны лежать 644 (Ротатор 11.12).
+    # Скрипт с шебангом, но без бита исполнения, зовётся только через «bash путь» —
+    # и это ломается молча у того, кто зовёт напрямую.
+    bad_modes = exec_mode_violations()
+    add(not bad_modes, "исполняемые скрипты с битом +x",
+        "все скрипты 755" if not bad_modes
+        else "644 у скриптов: " + ", ".join(bad_modes[:5]))
+
     # 34-я и 35-я: приборы обязаны КУСАТЬСЯ, а не только соглашаться (Spellmaster,
     # заявки №14/№16). Живой обход слоёв остаётся за 33-й — дубль не делаем.
     skills_check_bites()
@@ -719,6 +727,38 @@ def merge_markers_in_main():
                     bad.append(path)
                     break
         return bad
+    except Exception:
+        return []
+
+
+
+def exec_mode_violations():
+    """Скрипты origin/main с шебангом, но БЕЗ бита исполнения."""
+    repo = os.path.join(HOME, "dotfiles")
+    try:
+        names = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only",
+                                "origin/main"], capture_output=True, text=True)
+        if names.returncode != 0:
+            return []
+        bad = []
+        for path in names.stdout.splitlines():
+            if not path.endswith((".sh", ".py")) and "/bin/" not in path:
+                continue
+            mode = subprocess.run(["git", "-C", repo, "ls-tree", "origin/main", path],
+                                  capture_output=True, text=True).stdout.split(" ", 1)[0]
+            if mode.strip() != "100755":
+                continue  # не помечен исполняемым в git — не наша забота
+            bad.append(path)
+        # теперь обратное: файл с шебангом и без 755 — дефект, если он «скрипт»
+        out = []
+        for path in names.stdout.splitlines():
+            if not path.endswith((".sh",)):
+                continue
+            meta = subprocess.run(["git", "-C", repo, "ls-tree", "origin/main", path],
+                                  capture_output=True, text=True).stdout
+            if meta.startswith("100644"):
+                out.append(path)
+        return out
     except Exception:
         return []
 
