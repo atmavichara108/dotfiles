@@ -13,7 +13,7 @@
 set -euo pipefail
 
 REPO="${BENCH_REPO:-$HOME/dotfiles}"
-COPY="${BENCH_COPY:-/tmp/opencode/bench-origin}"
+COPY="${BENCH_COPY:-$HOME/.local/share/bench-origin}"
 
 sync_copy() {
   # origin/main доступен? Нет — прогон не начинаем: мерить старым кодом хуже,
@@ -26,6 +26,9 @@ sync_copy() {
   # origin/main — единственный источник: локальная ветка main отстаёт
   # (клонирование «main» даёт старый код; проверено 11.12).
   git -C "$REPO" archive origin/main | tar -x -C "$COPY"
+  # tar при перезаписи оставляет старые права: исполняемые скрипты копии
+  # проставляем явно (прямой вызов, не только через bash).
+  python3 -c "import os,sys,pathlib; f=pathlib.Path(sys.argv[1])/'tools'/'bench'/'sync-run.sh'; f.exists() and os.chmod(f,0o755)" "$COPY"
   echo "копия из origin/main: $(sha256sum "$COPY/tools/bench/runner.py" | cut -c1-12)"
 }
 
