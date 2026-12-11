@@ -16,6 +16,15 @@ REPO="${BENCH_REPO:-$HOME/dotfiles}"
 COPY="${BENCH_COPY:-/tmp/opencode/bench-origin}"
 
 sync_copy() {
+<<<<<<< origin/main
+=======
+  # origin/main доступен? Нет — прогон не начинаем: мерить старым кодом хуже,
+  # чем не мерить (Ротатор 11.12).
+  if ! git -C "$REPO" rev-parse --verify -q origin/main >/dev/null; then
+    echo "sync-run: origin/main недоступен в $REPO — прогон отменён" >&2
+    exit 4
+  fi
+>>>>>>> 8d7ce359c423ed823ebe8f95af459a7fdd10393d
   mkdir -p "$COPY"
   # origin/main — единственный источник: локальная ветка main отстаёт
   # (клонирование «main» даёт старый код; проверено 11.12).
