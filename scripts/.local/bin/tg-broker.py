@@ -1055,8 +1055,12 @@ class Broker:
 
         os.makedirs(target_dir, mode=0o700, exist_ok=True)
         final = os.path.join(target_dir, safe)
-        if not os.path.realpath(final).startswith(root + os.sep):
-            raise ValueError("путь файла выходит за разрешённый каталог — отказ")
+        # Проверка против САМОГО каталога назначения и разрешённых корней, а не
+        # только против root: проектный каталог вне root, и проверка «против root»
+        # давала отказ всегда (ЦУ 11.12).
+        real_final = os.path.realpath(final)
+        if not any(real_final.startswith(d + os.sep) for d in allowed_dirs):
+            raise ValueError("путь файла выходит за разрешённые каталоги — отказ")
         if os.path.islink(final) or os.path.lexists(final):
             raise ValueError(f"файл {final!r} уже существует — отказ (не перезаписываю)")
 
