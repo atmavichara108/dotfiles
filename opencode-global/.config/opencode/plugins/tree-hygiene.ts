@@ -25,6 +25,8 @@
 
 import { Plugin } from "@opencode/plugin"
 import { execFile } from "node:child_process"
+import { readFile, stat } from "node:fs/promises"
+import { join } from "node:path"
 
 const SWITCH_RE = /\bgit\s+(switch|checkout)\b(?![^\n]*\s--\s)/
 const HAS_REF_RE = /\bgit\s+(switch|checkout)\s+(-[a-zA-Z]+\s+)*([a-zA-Z0-9_./-]+)/
@@ -100,6 +102,56 @@ async function myBranches(directory: string, sessionID: string): Promise<string[
   }
 }
 
+// Замок проекта (branch-guard.py, конвенция PermaPark): один каталог — одна
+// ветка. Без него гейт защищает только «своё» дерево, а три сессии в одном
+// каталоге уводят ветку друг у друга (инцидент 11.12). Читаем только; при
+// отсутствии/битом замке — fail-open (новых запретов не добавляем).
+type ProjectLock = { session?: string; branch?: string; at?: string; ts?: number }
+
+async function isDir(p: string): Promise<boolean> {
+  try {
+    return (await stat(p)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+async function gitDirOf(directory: string): Promise<string | null> {
+  const dotGit = join(directory, ".git")
+  try {
+    const st = await stat(dotGit)
+    if (st.isDirectory()) return dotGit
+    const text = await readFile(dotGit, "utf8")
+    const m = /^gitdir:\s*(.+)$/m.exec(text)
+    if (m) {
+      const gd = m[1].trim()
+      return gd.startsWith("/") ? gd : join(directory, gd)
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+async function readProjectLock(directory: string): Promise<ProjectLock | null> {
+  const override = process.env.PROJECT_BRANCH_LOCK
+  const gd = override ? null : await gitDirOf(directory)
+  const candidates = [override, gd ? join(gd, "pp-branch.lock") : null].filter(
+    (x): x is string => !!x && x.length > 0,
+  )
+  for (const path of candidates) {
+    try {
+      const raw = await readFile(path, "utf8")
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === "object") return parsed as ProjectLock
+    } catch {
+      // нет замка / битый — не повод блокировать (fail-open)
+    }
+  }
+  if (override && !(await isDir(override))) return null
+  return null
+}
+
 async function isDirty(directory: string): Promise<boolean> {
   try {
     const stdout = await new Promise<string>((resolve, reject) => {
@@ -143,6 +195,17 @@ export default Plugin.define({
         }
 
         if (SWITCH_RE.test(cmd) && HAS_REF_RE.test(cmd)) {
+          // Замок проекта: ветку держит другая живая сессия — отказ ДО git.
+          const lock = await readProjectLock(directory)
+          if (lock && lock.session && lock.session !== "?" && lock.session !== sessionID) {
+            throw new Error(
+              `TreeHygiene: дерево проекта держит другая сессия (ветка '${lock.branch ?? "?"}', ` +
+                `владелец ${lock.session}${lock.at ? `, с ${lock.at}` : ""}) — смена ветки запрещена. ` +
+                `Освобождение владельцем: python3 tools/branch-guard.py release --as <sid>. ` +
+                `Своя ветка: python3 tools/branch-guard.py acquire <ветка> --as ${sessionID || "<sid>"}. ` +
+                `Осознанный обход: TREE_HYGIENE=1.`,
+            )
+          }
           if (await isDirty(directory)) {
             throw new Error(
               "TreeHygiene: грязное дерево — закоммить свой сюжет в task-ветку или уложи в именованный stash ДО смены ветки (TREE_HYGIENE=1 для осознанного обхода)",

@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""permapark-tg-guard — push-сторож группы «PermaPark Event's project» (мандат ЦУ 11.12).
+
+Долгоживущий демон (user-юнит permapark-tg-guard.service). Канон сторожей:
+
+- ядро — брокер (tg_broker_client.watch), **своего Telethon и копии файла сессии
+  нет**: один вход на аккаунт, один потребитель ключа (слово владельца 02.12).
+  Образец portal-tg-guard.py этого канона ещё не знал (он держал копию сессии) —
+  здесь сразу правильно.
+- журнал ~/.local/state/permapark-tg/guard-journal.jsonl, меты-only:
+  ts, id, topic, from, text_preview <= 200; без полных тел и секретов.
+- wake: входящее от чужого (from != владелец) будит сессию с названием из юнита
+  (адрес зова — Environment, умолчаний в коде нет).
+- fail-open: журнал пишется первым; wake — best-effort; недоступность брокера или
+  сервера не роняет демон.
+- read-only: send/edit/delete в коде нет.
+
+Запуск: user-юнит permapark-tg-guard.service.
+Проверка без группы: python3 permapark-tg-guard.py --probe-wake "текст".
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import signal
+import sys
+import time
+import urllib.request
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import tg_broker_client as bc  # noqa: E402
+
+PROFILE = "permapark"
+STATE_DIR = os.path.expanduser("~/.local/state/permapark-tg")
+JOURNAL = os.path.join(STATE_DIR, "guard-journal.jsonl")
+PREVIEW = 200
+SERVICE_JSON = os.path.expanduser("~/.config/opencode/service.json")
+OPENCODE_ENDPOINT = os.environ.get("OPENCODE_ENDPOINT", "http://127.0.0.1:49374")
+OPENCODE_SERVICE_USER = os.environ.get("OPENCODE_SERVICE_USER", "opencode")
+WAKE_TIMEOUT = 10.0
+# Адрес зова — только из юнита (канон: умолчаний в коде нет).
+WAKE_SID = os.environ.get("TG_WAKE_SESSION_ID", "")
+WAKE_TITLE = os.environ.get("TG_WAKE_SESSION_TITLE", "")
+# Владелец аккаунта: его сообщения не будим (он и так в курсе).
+OWNER = os.environ.get("TG_OWNER_USER", "AllIsMaya")
+
+_coord_sid: str | None = None
+
+
+def journal_append(entry: dict) -> None:
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    line = json.dumps(entry, ensure_ascii=False)
+    fd = os.open(JOURNAL, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def last_id() -> int:
+    """Последний отражённый id (чтобы рестарт не будил историю)."""
+    try:
+        with open(JOURNAL, encoding="utf-8") as f:
+            lines = f.readlines()[-500:]
+        ids = [json.loads(x).get("id") for x in lines if x.strip()]
+        return max([i for i in ids if isinstance(i, int)], default=0)
+    except Exception:  # noqa: BLE001 — нет журнала = начинаем с нуля
+        return 0
+
+
+def _service_token():
+    try:
+        with open(SERVICE_JSON, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:  # noqa: BLE001
+        return None
+    tok = data.get("password") if isinstance(data, dict) else None
+    return tok if isinstance(tok, str) and tok else None
+
+
+def _basic_auth(tok: str) -> str:
+    raw = f"{OPENCODE_SERVICE_USER}:{tok}".encode()
+    return "Basic " + base64.b64encode(raw).decode()
+
+
+def _resolve_session(tok: str) -> str | None:
+    global _coord_sid
+    if _coord_sid:
+        return _coord_sid
+    if not WAKE_TITLE:
+        return None
+    try:
+        url = OPENCODE_ENDPOINT + "/api/session?limit=200"
+        req = urllib.request.Request(url, headers={"Authorization": _basic_auth(tok)})
+        with urllib.request.urlopen(req, timeout=WAKE_TIMEOUT) as r:
+            data = json.loads(r.read())
+        for s in data.get("data") or []:
+            if isinstance(s, dict) and s.get("title") == WAKE_TITLE:
+                _coord_sid = str(s.get("id") or "")
+                return _coord_sid or None
+    except Exception:  # noqa: BLE001 — fail-open
+        return None
+    return None
+
+
+def wake(row: dict) -> tuple[str, str]:
+    """Разбудить сессию рабочей группы. Возвращает (status, err), не бросает."""
+    global _coord_sid
+    if not WAKE_SID and not WAKE_TITLE:
+        return "skipped", "адрес зова не задан (Environment юнита)"
+    text = ("TG PermaPark: новое сообщение в группе "
+            f"(id {row.get('id')}, топик {row.get('topic')}, от {row.get('from')}). "
+            "Прочитай: профиль permapark, журнал guard-journal.jsonl.")
+    last_err = ""
+    for attempt in (1, 2):
+        if attempt == 2:
+            _coord_sid = None
+        try:
+            tok = _service_token()
+            if not tok:
+                return "failed", "no service token"
+            sid = WAKE_SID or _resolve_session(tok)
+            if not sid:
+                return "failed", f"session not found (title {WAKE_TITLE!r})"
+            req = urllib.request.Request(
+                f"{OPENCODE_ENDPOINT}/api/session/{sid}/prompt",
+                data=json.dumps({"text": text}).encode(),
+                headers={"Authorization": _basic_auth(tok),
+                         "Content-Type": "application/json"},
+                method="POST")
+            with urllib.request.urlopen(req, timeout=WAKE_TIMEOUT) as r:
+                r.read()
+            return "ok", ""
+        except Exception as e:  # noqa: BLE001 — fail-open по дизайну
+            last_err = f"{type(e).__name__}: {e}"
+    return "failed", last_err
+
+
+def handle_row(row: dict, probe: bool = False) -> dict:
+    """Одна обработка: журнал первым, wake best-effort."""
+    entry = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "id": row.get("id"),
+        "topic": row.get("topic"),
+        "from": row.get("from"),
+        "date": row.get("date"),
+        "text_preview": (row.get("text") or "")[:PREVIEW],
+    }
+    if probe:
+        entry["probe"] = True
+    out = bool(row.get("out"))
+    if not out and str(row.get("from") or "") != OWNER:
+        status, err = wake(row)
+        entry["wake"] = status
+        if err:
+            entry["wake_err"] = err[:200]
+    else:
+        entry["wake"] = "skipped"
+    try:
+        journal_append(entry)
+    except Exception as e:  # noqa: BLE001 — журнал не должен ронять демон
+        sys.stderr.write(f"permapark-tg-guard: журнал не записан: {e!r}\n")
+    return entry
+
+
+def main(argv: list[str]) -> int:
+    if "--help" in argv or "-h" in argv:
+        print(__doc__)
+        return 0
+    probe_text = None
+    if "--probe-wake" in argv:
+        i = argv.index("--probe-wake")
+        probe_text = argv[i + 1] if i + 1 < len(argv) else ""
+    if probe_text is not None:
+        row = {"id": 0, "topic": None, "from": "probe", "date": None,
+               "text": probe_text or "probe"}
+        entry = handle_row(row, probe=True)
+        print(json.dumps(entry, ensure_ascii=False))
+        return 0
+
+    stop = {"v": False}
+
+    def _stop(*_a):  # noqa: ANN002
+        stop["v"] = True
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+
+    min_id = last_id()
+    print(f"permapark-tg-guard: старт, профиль {PROFILE}, min_id={min_id}, "
+          f"журнал {JOURNAL}", flush=True)
+    while not stop["v"]:
+        try:
+            # timeout=5 — «сердцебиение»: блокирующий recv иначе не даёт
+            # выйти по SIGTERM, и systemd убивает процесс по таймауту.
+            for ev in bc.watch(PROFILE, "chat", timeout=5, min_id=min_id):
+                if stop["v"]:
+                    break
+                row = ev.get("row") or {}
+                entry = handle_row(row)
+                mid = entry.get("id")
+                if isinstance(mid, int) and mid > min_id:
+                    min_id = mid
+                if entry.get("probe"):
+                    continue
+                print(f"permapark-tg-guard: id={mid} from={entry.get('from')} "
+                      f"wake={entry.get('wake')}", flush=True)
+        except TimeoutError:
+            continue  # тишина в чате — норма, проверяем флаг остановки
+        except Exception as e:  # noqa: BLE001 — брокер недоступен: fail-open
+            sys.stderr.write(f"permapark-tg-guard: брокер: {e!r}; повтор через 5 с\n")
+        if stop["v"]:
+            break
+        time.sleep(5)
+    print("permapark-tg-guard: остановлен", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
