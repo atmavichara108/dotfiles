@@ -106,7 +106,8 @@ def run(task, model_id, caps=None):
     _STATE["balance"] = 1500
     prompt = _build_prompt(task)
     res = model_call.call_model(model_id, prompt)
-    base = {"cost": res.get("cost", 1.0), "model_ms": res.get("model_ms")}
+    base = {"cost": res.get("cost", 1.0), "model_ms": res.get("model_ms"),
+            "limit": res.get("limit"), "limit_text": res.get("limit_text")}
     if not res["ok"]:
         return {**base, "ok": False, "score": 0.0, "error": res["error"],
                 "error_kind": res.get("error_kind") or "transport",

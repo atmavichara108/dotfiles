@@ -19,6 +19,17 @@ RESULTS_DIR = Path(os.path.expanduser("~/.local/state/opencode/bench"))
 PAID_PROVIDERS = {"opencode-go"}
 
 
+def _tool_sha(rel: str) -> str:
+    """sha256[:12] файла инструмента — версия кода на момент записи отчёта."""
+    import hashlib
+
+    try:
+        f = Path(__file__).resolve().parents[2] / rel
+        return hashlib.sha256(f.read_bytes()).hexdigest()[:12]
+    except OSError:
+        return "?"
+
+
 def _quota(model_id):
     provider = (model_id or "").split("/", 1)[0]
     return "paid" if provider in PAID_PROVIDERS else "free"
@@ -88,6 +99,10 @@ class ReportWriter:
             # методика может не меняться, а набор полей да. 3.2 = добавлены
             # measured_tasks/capability_reason/limit/protocol.
             "schema_version": "3.2",
+            # Чем собран отчёт (Кафедра 11.12): «гоняю не тот код» закрывается
+            # здесь, а не в переписке. sha инструментов на момент записи.
+            "runner_sha": _tool_sha("tools/bench/runner.py"),
+            "report_sha": _tool_sha("tools/bench/report.py"),
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "model_id": model_id,
             "status": result.get("status"),

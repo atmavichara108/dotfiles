@@ -46,7 +46,8 @@ def run(task, model_id, caps=None):
         "без пояснений и markdown."
     )
     res = model_call.call_model(model_id, prompt, attachments=[image])
-    base = {"cost": res.get("cost", 1.0), "model_ms": res.get("model_ms")}
+    base = {"cost": res.get("cost", 1.0), "model_ms": res.get("model_ms"),
+            "limit": res.get("limit"), "limit_text": res.get("limit_text")}
     if not res["ok"]:
         err = (res.get("error") or "").lower()
         if "does not support image" in err or "image input" in err:
