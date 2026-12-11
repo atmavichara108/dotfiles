@@ -141,7 +141,7 @@ transport_guard() {
 cmd_send() {
   # self-check транспорта до любой отправки: битый хук = отказ, не письмо.
   transport_guard
-  local to="" from="" title="letter" ref="" text="" src="" use_stdin=0
+  local to="" from="" title="" ref="" text="" src="" use_stdin=0
   local task_mode=0 deadline_min=15 expect="письмо с исполнением"
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -195,6 +195,14 @@ cmd_send() {
     body_tmp=1
     printf '%s\n' "$text" > "$body_file"
   fi
+  # title: явный --title перекрывает файл; иначе — из frontmatter письма.
+  # Без этого 1605 писем из 5302 ушли как «letter» (ЦУ 11.12): заголовок
+  # в теле был, а в шапке доставки — дефолт.
+  if [[ -z "$title" && -n "$body_file" ]]; then
+    title="$(frontmatter_field "$body_file" title)"
+  fi
+  title="${title:-letter}"
+
   mandate_no="$(python3 "$SELF_DIR/mandate_number.py" extract --file "$body_file")"
   if ! python3 "$SELF_DIR/lint_letter.py" --file "$body_file" \
       --type "Letter" --title "$title" --ref "$ref" \
@@ -285,8 +293,12 @@ unread_files() {
 }
 
 frontmatter_field() {
-  # $1=file, $2=field; values are plain or YAML-quoted, we print them raw.
-  sed -n "s/^$2: //p" "$1" | head -1
+  # $1=file, $2=field. Значение может быть в кавычках — снимаем обрамляющие,
+  # иначе yaml_str заквотирует второй раз ("\"Заголовок\"").
+  local v
+  v="$(sed -n "s/^$2: //p" "$1" | head -1)"
+  v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+  printf '%s\n' "$v"
 }
 
 cmd_inbox() {

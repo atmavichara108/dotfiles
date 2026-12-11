@@ -148,3 +148,72 @@ chromium --no-proxy-server --app=https://dashboard.twitch.tv/
 Проверено машинно: `dashboard.twitch.tv` открывается напрямую — 200 за 0.39 с,
 то есть прокси для Twitch не требуется. IPv6 у сети нет вовсе, эфир-сервер
 доступен по IPv4 (`35.55.40.37`, порты 443/1935/4443 открыты).
+
+---
+
+## Глубокая диагностика 10.12 16:30–17:00 (прокси исключён)
+
+Владелец запустил Chromium с `--no-proxy-server` — **симптом тот же**. Значит
+прокси к делу не относится; первая версия закрыта фактом.
+
+### Что проверено в живом браузере (CDP, без прокси)
+
+```
+getUserMedia({video,audio}) → OK 1280x720, видео=Integrated Camera, звук=По умолчанию
+RTCPeerConnection        → function
+VideoEncoder (WebCodecs) → function; VP8 → true; H264 → true
+MediaStreamTrackProcessor/Generator, RTCRtpScriptTransform → есть
+navigator.gpu            → object, НО requestAdapter() → null
+```
+
+Сеть: UDP наружу проходит (STUN 34 мс); `g.webrtc.live-video.net` доступен по
+IPv4 35.55.40.37 (443/1935/4443 открыты); IPv6 у сети нет вовсе.
+
+### Что происходит при нажатии кнопки эфира
+
+Нажаты «Перезапустить трансляцию» и «Выход в эфир» (страница
+`dashboard.twitch.tv/u/max_rudra/stream`, Twitch Studio БЕТА, статус «НЕ В СЕТИ»).
+Перехват Network + Runtime.exceptionThrown:
+
+- запросов к `g.webrtc.live-video.net/v2/offer` (WHIP) **нет ни одного**;
+- WebSocket/stage-соединений **нет**;
+- единственная активность — `prod.ivs-device-config.live-video.net/broadcast-web-v1.json`
+  и `broadcast.stats.live-video.net` (204);
+- исключений в JS нет, сетевых ошибок нет.
+
+Вывод: приложение Twitch падает **до** попытки соединения — не «соединение
+рвётся», а «соединение не начинается». Внешние условия (устройства, API, сеть)
+исправны и доказаны.
+
+### Единственная аномалия — графическая подсистема Chromium
+
+```
+MESA-LOADER: failed to open dri: /usr/lib/gbm/dri_gbm.so: Permission denied
+LOG[warning] No available adapters.                (это сообщение WebGPU Chrome)
+CON  (VideoTransformer) WebGPU adapter unavailable
+navigator.gpu.requestAdapter() → null
+```
+
+Железо: NVIDIA Quadro M2200 (драйвер 580.196.07, OpenGL 4.6, direct rendering),
+Intel HD 630 **без загруженного i915**; Vulkan-загрузчик и `nvidia_icd.json` на
+месте. То есть GPU есть, но Chromium не получает к нему доступ (песочница/GBM).
+
+Проба с `--enable-unsafe-webgpu --enable-features=Vulkan --use-angle=vulkan
+--ignore-gpu-blocklist` адаптер **не дала** (WebGPU «API нет»).
+
+### Рабочая гипотеза
+
+Браузерная студия Twitch (бета) опирается на GPU/WebGPU-путь обработки видео;
+без рабочего адаптера публикация не создаётся, и UI сразу показывает
+«Трансляция прервана». Прямого доказательства со стороны Twitch нет (его код
+закрыт), поэтому это гипотеза, а не факт — но она единственная, покрывающая все
+наблюдения: устройства/API/сеть целы, а публикация не инициируется.
+
+### Рекомендация
+
+1. **Стримить через OBS (RTMP/TCP)** — не зависит ни от WebGPU, ни от бета-студии.
+   Установка пакета — руки владельца: `sudo pacman -S obs-studio`. Дальше в OBS:
+   Настройки → Вещание → Twitch (подключение аккаунта), источник «Видеозахват» +
+   «Аудиовход», «Начать трансляцию». Проверка — `https://inspector.twitch.tv`.
+2. Если нужен именно браузер: лечить GPU-путь Chromium (GBM/WebGPU) — отдельная
+   задача по графике, не по Twitch.
