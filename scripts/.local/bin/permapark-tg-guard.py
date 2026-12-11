@@ -33,6 +33,12 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 import tg_broker_client as bc  # noqa: E402
 
+try:
+    import tg_profile as _tp  # noqa: E402
+    CHAT_ID = str(_tp.PROFILES["permapark"].get("group_default") or "")
+except Exception:  # noqa: BLE001
+    CHAT_ID = ""
+
 PROFILE = "permapark"
 STATE_DIR = os.path.expanduser("~/.local/state/permapark-tg")
 JOURNAL = os.path.join(STATE_DIR, "guard-journal.jsonl")
@@ -203,8 +209,10 @@ def wake(row: dict) -> tuple[str, str]:
     global _coord_sid
     if not WAKE_SID and not WAKE_TITLE:
         return "skipped", "адрес зова не задан (Environment юнита)"
-    text = ("TG PermaPark: новое сообщение в группе "
-            f"(id {row.get('id')}, топик {row.get('topic')}, от {row.get('from')}). "
+    chat = CHAT_ID or "?"
+    text = (f"TG PermaPark: новое сообщение в чате {chat} "
+            f"(id {row.get('id')}, топик {row.get('topic')}, от {row.get('from')}, "
+            f"источник {row.get('source', 'stream')}). "
             "Прочитай: профиль permapark, журнал guard-journal.jsonl.")
     last_err = ""
     for attempt in (1, 2):
