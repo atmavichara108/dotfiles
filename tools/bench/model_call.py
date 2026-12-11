@@ -152,6 +152,13 @@ def _bwrap(cmd, home_dir):
                os.path.join(real_home, ".config", "opencode")):
         if os.path.exists(ro):
             args += ["--ro-bind", ro, ro]
+    # Копия инструмента (tasks + assets) — ro внутри bwrap. Без этого vision
+    # падал «File not found: .../bench-origin/.../assets/...» и помечался как
+    # transport (P0 Ротатора 11.12): файл не пропал, он не смонтирован.
+    copy_root = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    if os.path.isdir(copy_root):
+        args += ["--ro-bind", copy_root, copy_root]
     for rw in (os.path.join(real_home, ".local", "share", "opencode"),
                os.path.join(real_home, ".local", "state", "opencode"),
                home_dir):
@@ -159,6 +166,25 @@ def _bwrap(cmd, home_dir):
             args += ["--bind", rw, rw]
     args += ["--chdir", home_dir, "--setenv", "HOME", real_home]
     return args + list(cmd), "bubblewrap"
+
+
+def _classify_error_kind(text):
+    """Отличить «наш файл не смонтирован» от сбоя канала.
+
+    P0 Ротатора 11.12: `vision` падал на отсутствующем assets-файле внутри
+    bwrap, но помечался `transport` — и это читалось как «провайдер подвёл».
+    Нехватка нашего файла — дефект среды (fixture_missing), не канала.
+    """
+    low = str(text or "").lower()
+    if not low:
+        return "transport"
+    missing = ("file not found", "no such file", "enoent", "cannot find the file",
+               "файл не найден", "нет такого файла")
+    ours = ("/tools/bench/assets/", "/bench-origin/", "bench-sandbox/",
+            "attachment", "вложен")
+    if any(k in low for k in missing) and any(k in low for k in ours):
+        return "fixture_missing"
+    return "transport"
 
 def _safe_env():
     """Окружение прогона: белый список, HOME в песочнице, инструменты запрещены."""
@@ -232,7 +258,8 @@ def call_model(model_id, prompt, attachments=None):
     if parsed["error"]:
         return {
             "ok": False, "text": parsed["text"], "error": parsed["error"],
-            "error_kind": "transport", "duration": duration,
+            "error_kind": _classify_error_kind(parsed["error"]),
+            "duration": duration,
             "model_ms": parsed["model_ms"], "startup_ms": parsed["startup_ms"],
             "cost": parsed["cost"],
             "tokens": parsed["tokens"], "raw": r.stdout[:2000],
@@ -243,7 +270,7 @@ def call_model(model_id, prompt, attachments=None):
     if r.returncode != 0 and not parsed["text"]:
         return {
             "ok": False, "text": "", "error": (r.stderr or "")[:400],
-            "error_kind": "transport", "duration": duration,
+            "error_kind": _classify_error_kind(r.stderr), "duration": duration,
             "model_ms": parsed["model_ms"], "startup_ms": parsed["startup_ms"],
             "cost": parsed["cost"],
             "tokens": parsed["tokens"], "raw": r.stdout[:2000],
