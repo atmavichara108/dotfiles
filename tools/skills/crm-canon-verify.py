@@ -22,16 +22,27 @@ import os
 import re
 import sys
 
+# Префиксы провайдеров, которые реально встречаются у нас и контрагентов.
+# Каждый шаблон обязан иметь свой негатив (мандат ЦУ 11.12: гейт без негатива —
+# правка «на глаз»).
 SECRET_PAT = [
     re.compile(r"(?i)(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*['\"]?[A-Za-z0-9/+_\-]{8,}"),
     re.compile(r"\b(sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9\-]{10,})\b"),
-    re.compile(r"\b[0-9a-f]{40,}\b"),          # длинные hex (ключи/дампы)
+    re.compile(r"\b[0-9a-f]{40,}\b"),                                   # длинные hex
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),                                 # AWS access key id
+    re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b"),                          # Google API key
+    re.compile(r"\bAQVN[A-Za-z0-9_\-]{30,}\b"),                         # Yandex Cloud key
+    re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b"),  # JWT
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),                     # GitHub fine-grained
+    re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}\b"),                       # GitLab PAT
 ]
 ROUTINE = re.compile(r"^\*\*5\.\d+ .+?\*\*$", re.M)
 STEP_STATE = re.compile(r"(?i)проверка состояния")
 STEP_ACTION = re.compile(r"(?i)действие")
 STEP_VERIFY = re.compile(r"(?i)сверка")
-REF = re.compile(r"справочник\s*§\s*(\d+)")
+# Оба порядка упоминания: «справочник §N» и «§N справочника» (замечание УАС 11.12:
+# гейт не должен молчать там, где ссылка есть, просто написана наоборот).
+REF = re.compile(r"(?:справочник\s*§\s*(\d+)|§\s*(\d+)\s+справочника)")
 INSTANCE = [
     re.compile(r"127\.0\.0\.1"),
     re.compile(r"localhost:\d+"),
@@ -125,7 +136,8 @@ def main() -> int:
                     (f"рутин {len(marks)}; " + "; ".join(broken[:4]) if marks else "рутин не найдено")))
 
     # G3 — ссылки на разделы справочника разрешаются
-    refs = sorted({int(n) for n in REF.findall(text)})
+    refs = sorted({int(a) for a, b in REF.findall(text) if a} |
+                    {int(b) for a, b in REF.findall(text) if b})
     headings = {int(n) for n in re.findall(r"^##\s+(\d+)\.", hb_text, re.M)}
     missing = [n for n in refs if n not in headings]
     ok3 = not missing
