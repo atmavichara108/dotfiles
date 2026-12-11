@@ -668,7 +668,20 @@ class Broker:
             if prof.get("chat_scope"):
                 return None
             raise ValueError(f"профиль {prof['name']}: нужен явный топик")
-        topic = int(target)
+        # Чат профиля фиксирован (chat_scope): «target» здесь — только номер
+        # топика. Огромное число — это id чата, то есть попытка писать в чужой
+        # чат. Отказ ДО сети (мандат ЦУ 11.12: targeted-проверка permapark).
+        try:
+            as_int = int(target)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"профиль {prof['name']}: target должен быть номером топика "
+                f"(чат фиксирован) — отказ")
+        if abs(as_int) > 100_000:
+            raise ValueError(
+                f"профиль {prof['name']}: {target!r} похоже на id чата, а профиль "
+                f"пишет только в свой чат — отказ без сети")
+        topic = as_int
         if for_send:
             allowed = prof.get("allowed_topics")
             if allowed is not None and topic not in allowed:
@@ -1382,6 +1395,51 @@ class Broker:
             except ValueError:
                 pass
 
+    async def topic_create(self, profile, title):
+        """Создать форум-топик в чате профиля (мандат ЦУ 11.12).
+
+        topic_create есть только у chat_scope-профиля: чат фиксирован, тема —
+        параметр. Нехватка прав админа — честная ошибка, не «успех».
+        """
+        prof = self._prof(profile)
+        if not prof.get("chat_scope"):
+            raise ValueError(f"профиль {prof['name']}: чат не фиксирован — "
+                             f"создание топика не поддержано")
+        title = (title or "").strip()
+        if not title:
+            raise ValueError("title обязателен")
+        ent = self._entity(profile)
+        from telethon.tl.functions.messages import (CreateForumTopicRequest,
+                                                    GetForumTopicsRequest)
+        import random
+        await self.client(CreateForumTopicRequest(
+            peer=ent, title=title, random_id=random.getrandbits(63)))
+        # id берём из реестра топиков: ответ Updates разбирать хрупко
+        res = await self.client(GetForumTopicsRequest(
+            peer=ent, offset_date=None, offset_id=0, offset_topic=0, limit=100))
+        found = [t for t in (res.topics or []) if getattr(t, "title", "") == title]
+        if not found:
+            raise ValueError("топик создан, но не найден в реестре — проверь вручную")
+        topic = max(found, key=lambda t: t.id)
+        _sent_log(prof, topic.id, "topic_create", "ok", None, "accepted")
+        return {"ok": True, "id": topic.id, "title": title}
+
+    async def topic_rename(self, profile, topic_id, title):
+        """Переименовать форум-топик чата профиля."""
+        prof = self._prof(profile)
+        if not prof.get("chat_scope"):
+            raise ValueError(f"профиль {prof['name']}: чат не фиксирован")
+        title = (title or "").strip()
+        if not title:
+            raise ValueError("title обязателен")
+        topic_id = int(topic_id)
+        ent = self._entity(profile)
+        from telethon.tl.functions.messages import EditForumTopicRequest
+        await self.client(EditForumTopicRequest(
+            peer=ent, topic_id=topic_id, title=title))
+        _sent_log(prof, topic_id, "topic_rename", "ok", None, "accepted")
+        return {"ok": True, "id": topic_id, "title": title}
+
     async def handle(self, reader, writer):
         try:
             line = await reader.readline()
@@ -1409,6 +1467,8 @@ class Broker:
                 "watch": {"op", "profile", "target", "chat", "address", "min_id"},
                 "resolve": {"op", "profile", "address", "chat", "target"},
                 "dialogs": {"op", "profile", "limit"},
+                "topic_create": {"op", "profile", "title"},
+                "topic_rename": {"op", "profile", "topic", "title"},
             }
             unknown = sorted(set(req) - ALLOWED.get(op, {"op"}))
             if unknown:
@@ -1430,6 +1490,11 @@ class Broker:
                 res = await self.topics(profile, target)
             elif op == "resolve":
                 res = {"ok": True, **(await self.resolve(req.get("address") or target))}
+            elif op == "topic_create":
+                res = await self.topic_create(profile, req.get("title"))
+            elif op == "topic_rename":
+                res = await self.topic_rename(profile, req.get("topic"),
+                                              req.get("title"))
             elif op == "dialogs":
                 res = await self.dialogs(req.get("limit", 200))
             elif op == "read":

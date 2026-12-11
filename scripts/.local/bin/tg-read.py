@@ -90,6 +90,9 @@ async def main():
         sys.exit(f"tg-read: профиль {_PROFILE['name']}: чтение только топиков "
                  f"{sorted(read_scope)} — отказ ДО сети (см. --help)")
     chat_scope = _PROFILE.get("chat_scope")
+    # Каталог состояния профиля может ещё не существовать (новый профиль):
+    # создаём заранее, иначе чтение падает на записи last_id (дефект 11.12).
+    os.makedirs(STATE_DIR, exist_ok=True)
     last_file = (os.path.join(STATE_DIR, "last_id_chat") if topic is None
                  else os.path.join(STATE_DIR, f"last_id_{topic}"))
     if address and "--since-id" not in argv:
@@ -101,7 +104,9 @@ async def main():
     env = tg_profile.load_env(ENV_FILE)
     api_id = env.get("TG_API_ID", "")
     api_hash = env.get("TG_API_HASH", "")
-    group = env.get(_PROFILE["group_key"], "")
+    # group_key может отсутствовать: профиль с фиксированным чатом
+    # (chat_scope) объявляет его в group_default — ID не секрет.
+    group = env.get(_PROFILE["group_key"], "") or _PROFILE.get("group_default", "")
     proxy = tg_profile.parse_proxy(env.get("TG_PROXY", ""))
     if not api_id or not api_hash or not group:
         sys.exit(f"tg-read: заполни TG_API_ID/TG_API_HASH/{_PROFILE['group_key']} в " + ENV_FILE)
