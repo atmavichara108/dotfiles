@@ -376,6 +376,15 @@ def check_layers():
         add(False, "канон Р-Д-090", "нет общего AGENTS.md")
         add(False, "канон Р-Д-091", "нет общего AGENTS.md")
 
+    # 36-я: merge-маркеры в origin/main — дефект выкладки (урок 11.12: мой merge
+    # прошёл с маркерами, и ничто этого не заметило). Маркер = строка, которая
+    # НАЧИНАЕТСЯ с конфликтного маркера; упоминание в тексте («маркеры <<<<<<<»)
+    # не считается.
+    merge_marks = merge_markers_in_main()
+    add(not merge_marks, "в origin/main нет merge-маркеров",
+        "файлов с маркерами 0" if not merge_marks
+        else "маркеры: " + ", ".join(merge_marks[:4]))
+
     # 34-я и 35-я: приборы обязаны КУСАТЬСЯ, а не только соглашаться (Spellmaster,
     # заявки №14/№16). Живой обход слоёв остаётся за 33-й — дубль не делаем.
     skills_check_bites()
@@ -681,6 +690,37 @@ def setup_sandbox():
 def teardown_sandbox():
     if SANDBOX and os.path.isdir(SANDBOX):
         shutil.rmtree(SANDBOX, ignore_errors=True)
+
+
+
+def merge_markers_in_main():
+    """Файлы origin/main, содержащие merge-маркеры в начале строки.
+
+    Урок 11.12: merge прошёл с маркерами конфликта, и ни один прибор этого не
+    заметил. Строка-упоминание («маркеры `<<<<<<<`») не считается — только
+    маркер в позиции 0.
+    """
+    repo = os.path.join(HOME, "dotfiles")
+    try:
+        names = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only",
+                                "origin/main"], capture_output=True, text=True)
+        if names.returncode != 0:
+            return []
+        bad = []
+        for path in names.stdout.splitlines():
+            if not path.endswith((".py", ".sh", ".md", ".ts", ".json", ".yaml", ".yml", ".toml", ".conf", ".ini")):
+                continue
+            blob = subprocess.run(["git", "-C", repo, "show", f"origin/main:{path}"],
+                                  capture_output=True, text=True)
+            if blob.returncode != 0:
+                continue
+            for line in blob.stdout.splitlines():
+                if line.startswith(("<<<<<<<", ">>>>>>>")) or line.rstrip() == "=======":
+                    bad.append(path)
+                    break
+        return bad
+    except Exception:
+        return []
 
 
 def main():
