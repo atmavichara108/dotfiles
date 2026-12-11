@@ -59,7 +59,7 @@ export default Plugin.define({
         const args = (event?.input ?? {}) as Record<string, unknown>
 
         // 1. git commit в защищённой ветке (кроме merge)
-        if (tool === "bash") {
+        if (tool === "bash" || tool === "shell") {
           const cmd = String(args.command ?? "")
           if (COMMIT_RE.test(cmd) && !/\bmerge\b/.test(cmd)) {
             throw new Error("MainProtector: git commit blocked in protected branch (use merge)")

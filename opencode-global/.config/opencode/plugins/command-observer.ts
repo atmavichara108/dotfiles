@@ -109,7 +109,7 @@ function replayRecord(state: ObserverState, record: unknown): boolean {
     typeof item.session_id !== "string" ||
     !SESSION_ID_RE.test(item.session_id) ||
     item.event !== "tool.execute.after" ||
-    item.tool !== "bash" ||
+    (item.tool !== "bash" && item.tool !== "shell") ||
     typeof item.operation !== "string" ||
     typeof item.module !== "string" ||
     typeof item.session_count !== "number" ||
@@ -199,7 +199,8 @@ export async function registerCommandObserver(
     if (disabled || rawEvent == null || typeof rawEvent !== "object") return
     try {
       const event = rawEvent as Record<string, unknown>
-      if (event.tool !== "bash") return
+      const toolName = String(event.tool ?? "").toLowerCase()
+      if (toolName !== "bash" && toolName !== "shell") return
       const sessionId = event.sessionID
       if (typeof sessionId !== "string" || !SESSION_ID_RE.test(sessionId)) return
 
@@ -216,7 +217,7 @@ export async function registerCommandObserver(
       }
 
       const command = args.command
-      const hasSecret = hasSecretMarker(command)
+      const hasSecret = hasSecretMarker(command) // secrets-scan:allow (имя переменной, не секрет)
       if (hasSecret === null) {
         reportFixedError("SECRET_DETECTOR_FAILED")
         return

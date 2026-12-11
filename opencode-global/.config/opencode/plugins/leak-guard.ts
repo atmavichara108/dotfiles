@@ -32,22 +32,53 @@
 // turn не роняется. Отсутствие стораджей → [] → no-op.
 
 import { Plugin } from "@opencode/plugin"
-import { createSecretsCollector, redactExact } from "../lib/leak-guard-helpers.js"
+import {
+  appendUnlistedJournal,
+  createSecretsCollector,
+  detectUnlistedSecrets,
+  redactExact,
+} from "../lib/leak-guard-helpers.js"
+import { homedir } from "node:os"
+import { join } from "node:path"
 
-const redactContent = (content: any[] | undefined, secrets: string[]): void => {
+// Журнал НЕучтённых секретов: значение не пишется — только префикс, sha256[:8]
+// и длина, чтобы набор можно было пополнить (требование владельца 11.12).
+const UNLISTED_JOURNAL = join(homedir(), ".local/state/opencode/leak-guard/unlisted.jsonl")
+
+type JournalEntry = { prefix: string; sha8: string; length: number; kind: string }
+
+const seenUnlisted = new Set<string>()
+
+// Обработать строку: вырезать известные секреты и, если встретился ключ,
+// которого нет в наборе, — записать в журнал (без значения).
+const scrub = (text: string, secrets: string[], unlisted: JournalEntry[]): string => {
+  const redacted = redactExact(text, secrets)
+  for (const entry of detectUnlistedSecrets(text, secrets)) {
+    if (seenUnlisted.has(entry.sha8)) continue
+    seenUnlisted.add(entry.sha8)
+    unlisted.push(entry)
+  }
+  return redacted
+}
+
+const redactContent = (
+  content: any[] | undefined,
+  secrets: string[],
+  unlisted: JournalEntry[],
+): void => {
   if (!Array.isArray(content)) return
   for (const part of content) {
     if (!part) continue
     if (part.type === "text" && typeof part.text === "string") {
-      part.text = redactExact(part.text, secrets)
+      part.text = scrub(part.text, secrets, unlisted)
     } else if (part.type === "tool-result" && part.result) {
       const res = part.result
       if ((res.type === "text" || res.type === "error") && typeof res.value === "string") {
-        res.value = redactExact(res.value, secrets)
+        res.value = scrub(res.value, secrets, unlisted)
       } else if (res.type === "content" && Array.isArray(res.value)) {
-        redactContent(res.value, secrets)
+        redactContent(res.value, secrets, unlisted)
       } else if (res.type === "json" && typeof res.value === "string") {
-        res.value = redactExact(res.value, secrets)
+        res.value = scrub(res.value, secrets, unlisted)
       }
     }
   }
@@ -66,11 +97,19 @@ export default Plugin.define({
       // Паттерн идентичен input-security.ts.
       await ctx.session.hook("context", (event: { messages?: Array<{ content?: any[] }> }) => {
         try {
-          const secrets = collector.getSecrets()
-          if (secrets.length === 0) return
-          for (const entry of event?.messages ?? []) {
-            redactContent(entry?.content, secrets)
+          const known = collector.getSecrets()
+          const unlisted: JournalEntry[] = []
+          if (known.length > 0) {
+            for (const entry of event?.messages ?? []) {
+              redactContent(entry?.content, known, unlisted)
+            }
+          } else {
+            // Набора нет — всё равно ищем явные ключи, чтобы пополнить набор.
+            for (const entry of event?.messages ?? []) {
+              redactContent(entry?.content, [], unlisted)
+            }
           }
+          if (unlisted.length > 0) appendUnlistedJournal(UNLISTED_JOURNAL, unlisted)
         } catch (err) {
           // Fail-safe: не роняем turn. Не логируем сами секреты.
           console.error(

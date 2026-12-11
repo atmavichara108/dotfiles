@@ -1,17 +1,32 @@
 // ~/.config/opencode/plugins/secrets-guard.ts
-// Гейт путей секретов (мандат СБ C1-остаток, 2026-11-06).
-// Смысл: секреты не должны попадать в модель «легально» через bash.
-// Легитный доступ владельца — через owner-gate ask_secret (target=~/.secrets).
+// Гейт путей секретов (мандат СБ C1, расширено 2026-12-11 по P0 ЦУ).
 //
-// Fail-closed на подозрении: команда трогает путь ~/.secrets или .secrets/ и
-// похожа на чтение/копирование — блокируем. Осознанный обход: `SECRETS_OK=1`.
+// Почему не хватило конфига: `external_directory` в opencode.jsonc и в
+// frontmatter агента НЕ закрывает `read` — проверено dummy-файлами (без
+// реальных секретов). Причины названы:
+//   1) внешний файл авторизуется ресурсом КАТАЛОГА (`<dir>/*`), поэтому
+//      файловые шаблоны (`*.pem`, `credentials.json`, `.secrets/*`) не
+//      совпадают с ресурсом никогда;
+//   2) glob не заходит в dot-каталоги по умолчанию, поэтому `**/.secrets/**`
+//      тоже не срабатывает.
+// Значит гейт должен стоять на уровне инструмента и смотреть сам путь.
+//
+// Что делает: для ЛЮБОГО инструмента с path-полем (read/grep/glob/list/…)
+// и для bash проверяет путь по набору секретных мест. Обычные файлы не
+// задеты — правило срабатывает только на секретные пути (требование
+// владельца: «защита железная и умная — не мешать работе»).
+//
+// Легитный доступ владельца — через owner-gate ask_secret (target=~/.secrets).
+// Осознанный обход: `SECRETS_OK=1` с причиной.
 // Fail-open на ошибках разбора (логируем, turn не роняем).
 
 import { Plugin } from "@opencode/plugin"
+import { bashReadsSecret, isSecretPath, pathsFromInput } from "../lib/guard-paths-helpers.js"
 
-const SECRET_PATH_RE = /(^|[\s'"=(~])(\~?\/?\.secrets\/)/i  // secrets-scan:allow (гейт: имя переменной содержит слово secret)
-const READ_CMD_RE =
-  /(^|;|&&|\|\|)\s*(sudo\s+)?(cat|bat|less|more|head|tail|rg|grep|awk|sed|xxd|strings|cp|mv|ln|tar|zip|unzip|rsync|scp|python3?|openssl|jq|yq|diff|find|findstr)\b[^\n]*\b(^(~?\/?)\.secrets\/|\~\/\.secrets\/|\.secrets\/)/i
+const DENY_MESSAGE =
+  "SecretsGuard: путь секретов закрыт для модели (~/.secrets, auth.json, opencode.db, " +
+  "service.json, tg.env, .env, *.pem, credentials.json). Легитный путь — owner-gate " +
+  "ask_secret (target=~/.secrets). Осознанный обход: SECRETS_OK=1 с причиной."
 
 export default Plugin.define({
   id: "secrets-guard",
@@ -19,22 +34,22 @@ export default Plugin.define({
     await ctx.tool.hook("execute.before", async (event: { tool?: string; input?: unknown }) => {
       try {
         if (process.env.SECRETS_OK === "1") return
-        if (String(event?.tool ?? "").toLowerCase() !== "bash") return
-        const cmd = String((event?.input as { command?: unknown })?.command ?? "")
-        if (!cmd) return
+        const tool = String(event?.tool ?? "").toLowerCase()
+        const input = event?.input ?? {}
 
-        // Быстрый фильтр: команда вообще упоминает каталог секретов.
-        if (!SECRET_PATH_RE.test(cmd)) return
+        // В V2 инструмент называется `shell` (проверено живым событием 11.12:
+        // {tool:"shell"}); прежняя проверка `=== "bash"` не срабатывала НИКОГДА.
+        // Принимаем оба имени, чтобы не зависеть от версии.
+        if (tool === "bash" || tool === "shell") {
+          const cmd = String((input as { command?: unknown })?.command ?? "")
+          if (cmd && bashReadsSecret(cmd)) throw new Error(DENY_MESSAGE)
+          return
+        }
 
-        // Разрешаем явное упоминание в нерабочем контексте (например, echo пути),
-        // но блокируем реальные читающие операции.
-        const normalized = cmd.replace(/\s+/g, " ").trim()
-        if (READ_CMD_RE.test(normalized)) {
-          throw new Error(
-            "SecretsGuard: обращение к ~/.secrets/** заблокировано. " +
-              "Секреты не читаются моделью; легитный путь — owner-gate ask_secret " +
-              "(target=~/.secrets). Осознанный обход: SECRETS_OK=1 с причиной.",
-          )
+        // Прочие инструменты: смотрим path-поля. Если инструмент неизвестен,
+        // но принёс путь — правило всё равно применяется.
+        for (const p of pathsFromInput(input as Record<string, unknown>)) {
+          if (isSecretPath(p)) throw new Error(DENY_MESSAGE)
         }
       } catch (err) {
         if (err instanceof Error && err.message.startsWith("SecretsGuard:")) throw err

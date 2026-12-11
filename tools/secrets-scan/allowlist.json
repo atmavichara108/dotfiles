@@ -2,7 +2,11 @@
   "paths": [
     "tools/secrets-scan/scan.py",
     "tools/secrets-scan/selftest.py",
-    "tools/secrets-scan/allowlist.json"
+    "tools/secrets-scan/allowlist.json",
+    "opencode-global/.config/opencode/lib/guard-paths-helpers.js",
+    "opencode-global/.config/opencode/lib/guard-paths-helpers.test.mjs",
+    "opencode-global/.config/opencode/lib/leak-guard-helpers.js",
+    "opencode-global/.config/opencode/lib/leak-guard-helpers.test.mjs"
   ],
-  "_comment": "Здесь лежат образцы/практические строки секретов для теста и исключений"
+  "_comment": "Здесь лежат образцы/практические строки секретов для теста и исключений; lib/*guard*/* — файлы самой защиты: шаблоны и фиктивные ключи по построению"
 }

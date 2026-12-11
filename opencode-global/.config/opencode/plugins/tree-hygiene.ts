@@ -129,7 +129,9 @@ export default Plugin.define({
     await ctx.tool.hook("execute.before", async (event: { tool?: string; sessionID?: string; input?: unknown }) => {
       try {
         if (process.env.TREE_HYGIENE === "1") return
-        if (event?.tool !== "bash") return
+        const tool = String(event?.tool ?? "").toLowerCase()
+        // V2: инструмент "shell"; "bash" — для совместимости.
+        if (tool !== "bash" && tool !== "shell") return
 
         const cmd = String((event.input as Record<string, unknown>)?.command ?? "")
         const sessionID = String((event as Record<string, unknown>)?.sessionID ?? "")

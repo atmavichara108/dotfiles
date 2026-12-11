@@ -59,7 +59,7 @@ export default Plugin.define({
           track(filePath)
           return
         }
-        if (tool === "bash") {
+        if (tool === "bash" || tool === "shell") {
           const cmd = String(args.command ?? "")
           if (SHELL_RE.test(cmd)) {
             pending.add("shell-правка конфига")

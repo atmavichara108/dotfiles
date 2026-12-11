@@ -43,7 +43,9 @@ export default Plugin.define({
     await ctx.tool.hook("execute.before", async (event: { tool?: string; input?: unknown }) => {
       try {
         if (process.env.EXFIL_OK === "1") return
-        if (String(event?.tool ?? "").toLowerCase() !== "bash") return
+        const tool = String(event?.tool ?? "").toLowerCase()
+        // V2 зовёт инструмент "shell" — проверка только на "bash" не срабатывала (11.12).
+        if (tool !== "bash" && tool !== "shell") return
         const cmd = String((event?.input as { command?: unknown })?.command ?? "")
         if (!cmd) return
         // Если команда начинается с известной сетевой утилиты, её шильдит
