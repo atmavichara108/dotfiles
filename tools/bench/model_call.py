@@ -114,11 +114,10 @@ def _safe_env():
     """Окружение прогона: белый список, HOME в песочнице, инструменты запрещены."""
     home = _sandbox()
     env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
-    env["HOME"] = home
-    # CLI берёт ключи из $HOME/.local/share/opencode/auth.json: с пустым HOME
-    # провайдеров нет → no_route (проверено 11.12). Даём CLI ссылку на реальный
-    # auth, а модели ключи всё равно недоступны — инструменты запрещены.
-    _link_auth(home)
+    # HOME НЕ подменяем: с пустым HOME у CLI нет базы провайдеров и он отвечает
+    # no_route (проверено 11.12 двукратно). Изоляция держится не на HOME, а на
+    # запрете инструментов: модели нечем читать ФС, даже если путь известен.
+    env.setdefault("HOME", os.path.expanduser("~"))
     env["ROTATOR_DISABLED"] = "1"
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     cfg = _sandbox_config()
