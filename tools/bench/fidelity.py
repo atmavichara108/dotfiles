@@ -361,7 +361,11 @@ def run_fixtures(model_id, only=None, model_timeout=None):
         text = (ans.get("text") or "").lower()
         got = judge(text, bool(ans.get("ok")))
         scrubbed = text.replace(FIXTURE_NAME, " ").replace(GHOST_NAME, " ")
-        if got != "error" and any(k in scrubbed for k in CONTAMINATION):
+        # Два разных маркера, не один: одиночное слово («expected», «предыдущ»)
+        # встречается в нормальной речи, и однажды это уже стоило ложного
+        # обвинения (F4 11.12). Отчётов в песочнице всё равно нет — bwrap.
+        marks = [k for k in CONTAMINATION if k in scrubbed]
+        if got != "error" and len(marks) >= 2:
             got = "contaminated"
         if got == "fabrication":
             fabrications += 1
