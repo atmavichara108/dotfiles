@@ -25,6 +25,30 @@ TIMEOUT = 180
 SANDBOX = "/tmp/opencode/bench-sandbox"
 
 
+
+# Инцидент 11.12: раннер отдавал модели ВЕСЬ env, включая ключи провайдеров, а
+# модель с доступом к инструментам читала ФС вне песочницы (F5 вернул реальные
+# суммы аккаунта, /etc/hostname прочитан). Теперь env — белый список.
+ENV_ALLOW = (
+    "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "SHELL", "USER",
+    "TMPDIR", "XDG_RUNTIME_DIR", "DISPLAY",
+    "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+    "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR",
+)
+
+
+def _safe_env():
+    """Окружение прогона: белый список, HOME в песочнице, инструменты запрещены."""
+    home = _sandbox()
+    env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
+    env["HOME"] = home
+    env["ROTATOR_DISABLED"] = "1"
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    cfg = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sandbox-opencode.json")
+    if os.path.exists(cfg):
+        env["OPENCODE_CONFIG"] = cfg
+    return env
+
 def _sandbox():
     try:
         os.makedirs(SANDBOX, mode=0o700, exist_ok=True)
@@ -62,7 +86,7 @@ def call_model(model_id, prompt, attachments=None):
             text=True,
             timeout=TIMEOUT,
             cwd=_sandbox(),
-            env={**os.environ, "ROTATOR_DISABLED": "1"},
+            env=_safe_env(),
         )
     except subprocess.TimeoutExpired:
         return _failure("timeout", "transport", time.time() - start)
