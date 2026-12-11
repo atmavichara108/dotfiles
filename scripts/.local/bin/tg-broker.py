@@ -49,6 +49,21 @@ OBSERVED_READ_WINDOW = 604800   # 7 суток — read
 SEND_LIMIT_PER_DAY = 15         # send + send_file в сутки на профиль hr
 HEALTH_INTERVAL = 300           # сек: сверка «в чате новое vs доставленное»
 DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024  # лимит download (ЦУ: не больше 25 МБ)
+# download_to — файлы релизов на хост, без потока через сокет (ЦУ 09.12).
+HOST_DOWNLOAD_ROOT = os.path.expanduser(
+    os.environ.get("TG_HOST_DOWNLOAD_ROOT", "~/Downloads/mcode-candidates"))
+HOST_DOWNLOAD_MAX_BYTES = 3 * 1024 * 1024 * 1024
+HOST_DOWNLOAD_EXT = (".appimage", ".exe", ".msi", ".dmg", ".pkg", ".zip",
+                     ".tgz", ".tar.gz", ".deb", ".pacman", ".7z", ".rar",
+                     ".sha256", ".sig")
+# Проектные документы (ЦУ 11.12): дорожная карта и КП приходят pdf/docx/xlsx.
+PROJECT_DOC_EXT = (".pdf", ".docx", ".xlsx", ".csv", ".md", ".txt",
+                   ".png", ".jpg", ".jpeg", ".zip")
+# Каталог проектных материалов и группа, для которой он разрешён (одна пара).
+PROJECT_SOURCES = os.path.expanduser(
+    os.environ.get("TG_PROJECT_SOURCES", "~/Projects/permapark/data/sources"))
+PROJECT_SOURCES_TARGETS = {os.environ.get("TG_PROJECT_SOURCES_TARGET",
+                                          "-1005784465098")}
 
 
 def _forbidden_roots():
@@ -779,9 +794,12 @@ class Broker:
             ent = self._entity(profile)
         r = await self.client(GetForumTopicsRequest(
             peer=ent, offset_date=None, offset_id=0, offset_topic=0, limit=100))
-        return {"ok": True, "topics": sorted(t.id for t in r.topics)}
+        detail = [{"id": t.id, "title": getattr(t, "title", None),
+                   "closed": bool(getattr(t, "closed", False))} for t in r.topics]
+        return {"ok": True, "topics": sorted(t.id for t in r.topics),
+                "topics_detail": sorted(detail, key=lambda x: x["id"])}
 
-    async def read(self, profile, target, limit=20, min_id=0):
+    async def read(self, profile, target=None, limit=20, min_id=0, topic=None):
         prof = self._prof(profile)
         if prof.get("targeted"):
             # hr-режим: цель — @username или числовой id, обязательна, в белом
@@ -807,6 +825,31 @@ class Broker:
             except Exception:  # noqa: BLE001 — наблюдение вспомогательное
                 pass
             return {"ok": True, "count": len(out), "messages": out}
+        # адрес + топик: конкретный топик именно этой группы (а не профиля)
+        if topic is not None and target not in (None, "", "chat"):
+            info = await self.resolve(target)
+            ent = await self.client.get_entity(int(info["id"]))
+            from telethon.tl.functions.messages import GetForumTopicsRequest
+            r = await self.client(GetForumTopicsRequest(
+                peer=ent, offset_date=None, offset_id=0, offset_topic=0, limit=100))
+            known = {t.id for t in r.topics}
+            if int(topic) not in known:
+                raise ValueError(
+                    f"топика {topic} нет в группе {info['title']!r} "
+                    f"(есть: {sorted(known)}) — отказ")
+            msgs = []
+            async for m in self.client.iter_messages(
+                    ent, limit=int(limit), min_id=int(min_id), reply_to=int(topic)):
+                msgs.append(m)
+            out = []
+            for m in sorted(msgs, key=lambda x: x.id):
+                row = _row(m, prof)
+                out.append({"id": m.id, "topic": int(topic), "date": row["date"],
+                            "from": row["from"], "text": m.text or "",
+                            "out": bool(getattr(m, "out", False)), "row": row})
+            return {"ok": True, "count": len(out), "target": info["title"],
+                    "messages": out}
+
         if target not in (None, "", "chat") and not str(target).strip().isdigit():
             info = await self.resolve(target)
             ent = await self.client.get_entity(int(info["id"]))
@@ -862,7 +905,16 @@ class Broker:
             target_part = str(target_norm)
         else:
             self._check_topic(prof, target, for_send=False)
-            ent = self._entity(profile)
+            # target передан — читаем ИЗ ЭТОГО чата, как read (ЦУ 11.12):
+            # иначе скачивание шло из чата профиля, куда target не относится.
+            if target not in (None, "", "chat"):
+                try:
+                    info = await self.resolve(str(target))
+                    ent = await self.client.get_entity(int(info["id"]))
+                except Exception:  # noqa: BLE001 — цель не разрешилась: чат профиля
+                    ent = self._entity(profile)
+            else:
+                ent = self._entity(profile)
             target_part = str(target)
         if not message_id:
             raise ValueError("message_id не передан")
@@ -879,10 +931,18 @@ class Broker:
         else:
             mime = "image/jpeg"
             known_size = 0
-        if not (mime.startswith("image/") or mime == "application/pdf"):
+        doc_ext = ""
+        for attr in (getattr(doc, "attributes", None) or []) if doc is not None else []:
+            fname = getattr(attr, "file_name", None)
+            if fname:
+                doc_ext = os.path.splitext(str(fname))[1].lower()
+                break
+        if not (mime.startswith("image/")
+                or mime == "application/pdf"
+                or doc_ext in PROJECT_DOC_EXT):
             raise ValueError(
                 f"тип {mime or 'unknown'} вне белого списка "
-                "(image/*, application/pdf) — отказ")
+                "(image/*, application/pdf, pdf/docx/xlsx/csv/md/txt/png/jpg/zip) — отказ")
         if known_size and known_size > DOWNLOAD_MAX_BYTES:
             raise ValueError(
                 f"файл {known_size} байт больше лимита "
@@ -932,6 +992,104 @@ class Broker:
                 h.update(chunk)
         return {"ok": True, "path": final, "mime": mime, "size": size,
                 "sha256": h.hexdigest(), "id": int(message_id)}
+
+    async def download_to(self, profile, target, message_id, dest=None,
+                          filename=None):
+        """Скачать файл сообщения НА ХОСТ (без сокета), вернуть путь+размер+sha256.
+
+        Безопасность: только внутри HOST_DOWNLOAD_ROOT, белый список расширений,
+        имя нормализуется, симлинки и выход за каталог — отказ, размер в журнал.
+        """
+        if not message_id:
+            raise ValueError("download_to: message_id обязателен")
+        root = os.path.realpath(HOST_DOWNLOAD_ROOT)
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        ent = None
+        if target not in (None, "", "chat"):
+            if self._is_address(target) or str(target).lstrip("-").isdigit():
+                info = await self.resolve(target)
+                ent = await self.client.get_entity(int(info["id"]))
+        if ent is None:
+            prof = self._prof(profile)
+            ent = self._entity(profile)
+        msg = await self.client.get_messages(ent, ids=int(message_id))
+        if msg is None:
+            raise ValueError(f"сообщение {message_id} не найдено")
+        doc = getattr(msg, "document", None)
+        if doc is None:
+            raise ValueError(f"в сообщении {message_id} нет файла")
+
+        orig = None
+        for attr in (getattr(doc, "attributes", None) or []):
+            name = getattr(attr, "file_name", None)
+            if name:
+                orig = name
+                break
+        guess = filename or orig or f"file-{int(message_id)}"
+        safe = "".join(c if (c.isalnum() or c in "._-") else "_" for c in str(guess))
+        safe = safe.lstrip(".")[:150] or f"file-{int(message_id)}"
+        low = safe.lower()
+        exts = HOST_DOWNLOAD_EXT
+        if str(target) in PROJECT_SOURCES_TARGETS:
+            exts = HOST_DOWNLOAD_EXT + PROJECT_DOC_EXT
+        if not any(low.endswith(ext) for ext in exts):
+            raise ValueError(
+                f"расширение {safe!r} вне белого списка {exts} — отказ")
+
+        size_known = int(getattr(doc, "size", 0) or 0)
+        if size_known and size_known > HOST_DOWNLOAD_MAX_BYTES:
+            raise ValueError(
+                f"файл {size_known} байт больше лимита "
+                f"{HOST_DOWNLOAD_MAX_BYTES} — отказ")
+
+        target_dir = os.path.realpath(os.path.expanduser(dest)) if dest else root
+        allowed_dirs = [root]
+        # Проектный каталог разрешён ТОЛЬКО для своего target (ЦУ 11.12);
+        # для остальных dest по-прежнему ограничен HOST_DOWNLOAD_ROOT.
+        if str(target) in PROJECT_SOURCES_TARGETS:
+            proj = os.path.realpath(os.path.expanduser(PROJECT_SOURCES))
+            allowed_dirs.append(proj)
+        if not any(target_dir == d or target_dir.startswith(d + os.sep)
+                   for d in allowed_dirs):
+            raise ValueError(
+                f"каталог назначения {target_dir!r} вне разрешённых "
+                f"{allowed_dirs} — отказ")
+        os.makedirs(target_dir, mode=0o700, exist_ok=True)
+        final = os.path.join(target_dir, safe)
+        if not os.path.realpath(final).startswith(root + os.sep):
+            raise ValueError("путь файла выходит за разрешённый каталог — отказ")
+        if os.path.islink(final) or os.path.lexists(final):
+            raise ValueError(f"файл {final!r} уже существует — отказ (не перезаписываю)")
+
+        tmp = final + ".part"
+        if os.path.lexists(tmp):
+            raise ValueError(f"незавершённая загрузка {tmp!r} уже есть — отказ")
+        path = await self.client.download_media(msg, file=tmp)
+        if not path or not os.path.exists(tmp):
+            raise ValueError(f"скачивание {message_id} не создало файл")
+        size = os.path.getsize(tmp)
+        if not size:
+            os.unlink(tmp)
+            raise ValueError("скачанный файл пуст — удалён")
+        if size > HOST_DOWNLOAD_MAX_BYTES:
+            os.unlink(tmp)
+            raise ValueError(f"скачанный файл {size} больше лимита — удалён")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, final)
+        h = hashlib.sha256()
+        with open(final, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        digest = h.hexdigest()
+        try:
+            prof = self._prof(profile)
+            _sent_log(prof, str(getattr(ent, "id", "")), "download_to", "ok",
+                      message_id=int(message_id),
+                      reason=f"size={size} sha256={digest} path={final}")
+        except Exception:  # noqa: BLE001 — журнал не ломает скачивание
+            pass
+        return {"ok": True, "path": final, "size": size, "sha256": digest,
+                "name": safe}
 
     async def send(self, profile, target, text, entities=None, reply_to=None,
                    reply_inbound=None):
@@ -1243,6 +1401,8 @@ class Broker:
                 "chat_info": {"op", "profile", "target", "chat", "address"},
                 "download": {"op", "profile", "target", "chat", "address",
                              "message_id", "id"},
+                "download_to": {"op", "profile", "target", "chat", "address",
+                                "message_id", "id", "dest", "filename"},
                 "watch": {"op", "profile", "target", "chat", "address", "min_id"},
                 "resolve": {"op", "profile", "address", "chat", "target"},
                 "dialogs": {"op", "profile", "limit"},
@@ -1270,8 +1430,9 @@ class Broker:
             elif op == "dialogs":
                 res = await self.dialogs(req.get("limit", 200))
             elif op == "read":
-                res = await self.read(profile, req.get("topic") or target,
-                                      req.get("limit", 20), req.get("min_id", 0))
+                res = await self.read(profile, target,
+                                      req.get("limit", 20), req.get("min_id", 0),
+                                      topic=req.get("topic"))
             elif op == "send":
                 res = await self.send(profile, target,
                                       req.get("text", ""),
@@ -1284,6 +1445,10 @@ class Broker:
                                            req.get("caption"))
             elif op == "chat_info":
                 res = await self.chat_info(profile, target)
+            elif op == "download_to":
+                res = await self.download_to(
+                    profile, target, req.get("message_id") or req.get("id"),
+                    req.get("dest"), req.get("filename"))
             elif op == "download":
                 res = await self.download(
                     profile, target,
