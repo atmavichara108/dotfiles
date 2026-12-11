@@ -84,6 +84,10 @@ class ReportWriter:
 
         report = {
             "report_version": "v0.3.0",
+            # Схема полей — отдельный признак для парсеров (Кафедра 11.12):
+            # методика может не меняться, а набор полей да. 3.2 = добавлены
+            # measured_tasks/capability_reason/limit/protocol.
+            "schema_version": "3.2",
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "model_id": model_id,
             "status": result.get("status"),
