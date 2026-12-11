@@ -183,7 +183,7 @@ SEEN: set[int] = set()
 REPEATS = {"n": 0}
 
 
-def handle_row(row: dict, probe: bool = False) -> dict:
+def handle_row(row: dict, probe: bool = False, force_wake: bool = False) -> dict:
     """Одна обработка: журнал первым, wake best-effort.
 
     Пустое событие (id=None) — только аудит: будить нечего. Повторная
@@ -209,8 +209,12 @@ def handle_row(row: dict, probe: bool = False) -> dict:
     sender = str(row.get("from") or "").strip()
     # будим только по реальному сообщению: есть id, есть автор, автор — не владелец
     is_probe = bool(probe) or sender == "probe"
-    # пробу не будим: это наша диагностика, а не событие группы
-    if not out and not is_probe and isinstance(row.get("id"), int) and sender and sender != OWNER:
+    # Пункт 4: события СТРИМА с пустым/пробным автором не будят. Явная CLI-проба
+    # (force_wake) — осознанный тест зова, иначе зов становился непроверяемым:
+    # «зелёное там, где не мерили» (ЦУ 11.12).
+    stream_ok = (isinstance(row.get("id"), int) and sender and sender != OWNER
+                 and not is_probe)
+    if not out and (force_wake or stream_ok):
         status, err = wake(row)
         entry["wake"] = status
         if err:
@@ -240,9 +244,10 @@ def main(argv: list[str]) -> int:
     if probe_text is not None:
         row = {"id": 0, "topic": None, "from": "probe", "date": None,
                "text": probe_text or "probe"}
-        entry = handle_row(row, probe=True)
+        # осознанный тест зова: вызываем wake(), а не «скипаем как пробу»
+        entry = handle_row(row, probe=True, force_wake=True)
         print(json.dumps(entry, ensure_ascii=False))
-        return 0
+        return 0 if entry.get("wake") == "ok" else 1
 
     stop = {"v": False}
 
