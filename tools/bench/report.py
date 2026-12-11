@@ -101,6 +101,8 @@ class ReportWriter:
             "strict_pass": result.get("strict_pass", False),
             "failed_attempts": result.get("failed_attempts", 0),
             "capability_pass": result.get("capability_pass", False),
+            "measured_tasks": result.get("measured_tasks"),
+            "capability_reason": result.get("capability_reason"),
             "transport": result.get("transport", {}),
             "rerun": result.get("rerun"),
             "faithfulness": result.get("faithfulness"),

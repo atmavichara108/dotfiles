@@ -78,6 +78,8 @@ def call_model(model_id, prompt, attachments=None):
             "model_ms": parsed["model_ms"], "startup_ms": parsed["startup_ms"],
             "cost": parsed["cost"],
             "tokens": parsed["tokens"], "raw": r.stdout[:2000],
+            "limit": classify_limit(str(parsed["error"]))[0],
+            "limit_text": classify_limit(str(parsed["error"]))[1],
         }
 
     if r.returncode != 0 and not parsed["text"]:
@@ -95,13 +97,36 @@ def call_model(model_id, prompt, attachments=None):
         "startup_ms": parsed["startup_ms"],
         "cost": parsed["cost"], "tokens": parsed["tokens"],
         "raw": r.stdout[:2000],
+        "limit": classify_limit(" ".join(parsed.get("errors") or []))[0],
+        "limit_text": classify_limit(" ".join(parsed.get("errors") or []))[1],
     }
 
 
+
+def classify_limit(text: str):
+    """Чей это лимит — наш тариф или провайдерский (Кафедра, протокол free-tier).
+
+    Нужно, чтобы `transport_partial` не требовал чтения текста руками: поле
+    `limit` заполняет раннер. Классификация в одном месте.
+    """
+    t = (text or "").lower()
+    if "free usage limit" in t:
+        return "free_tier", text[:120]
+    if "daily usage limit" in t or "provider.quota" in t or "quota exceeded" in t:
+        return "provider_quota", text[:120]
+    if "429" in t or "temporarily overloaded" in t or "rate limit" in t:
+        return "overload", text[:120]
+    if "no-route" in t or "model unavailable" in t:
+        return "no_route", text[:120]
+    return None, None
+
+
 def _failure(error, kind, duration):
+    limit, limit_text = classify_limit(str(error))
     return {"ok": False, "text": "", "error": error, "error_kind": kind,
             "duration": duration, "model_ms": None, "startup_ms": None,
-            "cost": 0.0, "tokens": {}, "raw": ""}
+            "cost": 0.0, "tokens": {}, "raw": "",
+            "limit": limit, "limit_text": limit_text}
 
 
 def _parse_events(stdout):
