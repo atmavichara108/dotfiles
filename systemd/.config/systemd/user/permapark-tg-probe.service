@@ -1,0 +1,8 @@
+[Unit]
+Description=permapark-tg-probe — проверка зова сторожа (dry-run, без побудки сессии)
+After=network-online.target tg-broker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/dotfiles/scripts/.local/bin/permapark-tg-probe.sh
