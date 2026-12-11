@@ -130,7 +130,7 @@ def run_task_once(task, gate_fn, model_id, caps=None):
         skipped = bool(result.get("skipped"))
         status = ("unsupported" if skipped and not ok
                   else "ok" if ok
-                  else "error" if kind == "transport"
+                  else "error" if kind in ("transport", "argument_limit")
                   else "fail")
         return {
             "task_id": task.get("id"),

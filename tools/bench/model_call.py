@@ -50,11 +50,14 @@ def call_model(model_id, prompt, attachments=None):
     if attachments:
         for a in attachments:
             cmd.extend(["-f", a])
-    cmd.append(prompt)
-
+    # Промпт — через stdin, НЕ аргументом: argv ограничен MAX_ARG_STRLEN (128 КБ),
+    # и задача с большим промптом падала Errno 7, записываясь как ошибка модели
+    # (Ротатор 11.12, карта глюков п.30). Класс INC-28: инструмент говорит
+    # «модель не смогла» там, где не смог аргумент.
     try:
         r = subprocess.run(
             cmd,
+            input=prompt,
             capture_output=True,
             text=True,
             timeout=TIMEOUT,
@@ -63,6 +66,10 @@ def call_model(model_id, prompt, attachments=None):
         )
     except subprocess.TimeoutExpired:
         return _failure("timeout", "transport", time.time() - start)
+    except OSError as e:
+        # Errno 7 (E2BIG): аргумент/окружение не влезли — это НЕ ошибка модели.
+        kind = "argument_limit" if getattr(e, "errno", None) == 7 else "transport"
+        return _failure(f"{kind}: {e}", kind, time.time() - start)
     except Exception as e:  # noqa: BLE001
         return _failure(str(e), "transport", time.time() - start)
 
