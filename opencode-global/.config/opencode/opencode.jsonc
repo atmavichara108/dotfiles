@@ -136,15 +136,15 @@
       "name": "AMD Radeon Cloud",
       "options": { "baseURL": "https://developer.amd.com.cn/radeon/api/v1" },
       "models": {
-        "DeepSeek-V4-Flash": { "name": "DeepSeek V4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
+        "DeepSeek-V4-Flash": { "name": "DeepSeek V4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
         "Qwen3.8-Flash-Next": { "name": "Qwen 3.8 Flash Next (Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
-        "MiMo-V2.6-Flash": { "name": "MiMo V2.6 Flash (Vision)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true },
-        "DeepSeek-V4.1-Flash": { "name": "DeepSeek V4.1 Flash (1M, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
-        "GLM-5.3-Flash": { "name": "GLM 5.3 Flash (256K)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
+        "MiMo-V2.6-Flash": { "name": "MiMo V2.6 Flash (Vision)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
+        "DeepSeek-V4.1-Flash": { "name": "DeepSeek V4.1 Flash (1M, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
+        "GLM-5.3-Flash": { "name": "GLM 5.3 Flash (256K)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true, "limit": { "context": 262144, "output": 32768 } },
         // 08.12: объявлены по прямому /v1/models провайдера (16 моделей) — модели живые,
         // но не были заявлены и выпадали из пула владельца как «нет модели».
         "Hy4-flash": { "name": "Hy4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
-        "Qwen4-35B-A3B": { "name": "Qwen4 35B A3B", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
+        "Qwen4-35B-A3B": { "name": "Qwen4 35B A3B", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
         "d3": { "name": "d3", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
         "Qwen3.8-27B": { "name": "Qwen 3.8 27B (Vision, 256K)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
       }
@@ -199,15 +199,15 @@
       "package": "aisdk:@ai-sdk/openai-compatible",
       "settings": { "baseURL": "https://developer.amd.com.cn/radeon/api/v1" },
       "models": {
-        "DeepSeek-V4-Flash": { "name": "DeepSeek V4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
+        "DeepSeek-V4-Flash": { "name": "DeepSeek V4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
         "Qwen3.8-Flash-Next": { "name": "Qwen 3.8 Flash Next (Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
-        "MiMo-V2.6-Flash": { "name": "MiMo V2.6 Flash (Vision)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true },
-        "DeepSeek-V4.1-Flash": { "name": "DeepSeek V4.1 Flash (1M, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
-        "GLM-5.3-Flash": { "name": "GLM 5.3 Flash (256K)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
+        "MiMo-V2.6-Flash": { "name": "MiMo V2.6 Flash (Vision)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
+        "DeepSeek-V4.1-Flash": { "name": "DeepSeek V4.1 Flash (1M, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
+        "GLM-5.3-Flash": { "name": "GLM 5.3 Flash (256K)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true, "limit": { "context": 262144, "output": 32768 } },
         // 08.12: объявлены по прямому /v1/models провайдера (16 моделей) — модели живые,
         // но не были заявлены и выпадали из пула владельца как «нет модели».
         "Hy4-flash": { "name": "Hy4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
-        "Qwen4-35B-A3B": { "name": "Qwen4 35B A3B", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
+        "Qwen4-35B-A3B": { "name": "Qwen4 35B A3B", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
         "d3": { "name": "d3", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
         "Qwen3.8-27B": { "name": "Qwen 3.8 27B (Vision, 256K)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
       }
