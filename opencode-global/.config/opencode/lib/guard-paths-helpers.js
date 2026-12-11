@@ -98,10 +98,18 @@ const READ_VERBS_RE =
 
 export function bashReadsSecret(command) {
   if (typeof command !== "string" || command.length === 0) return false
-  const tokens = command.split(/[\s;|&<>()"'=,]+/).filter(Boolean)
+  // Тело heredoc — ДАННЫЕ, а не команда: письмо или отчёт может упоминать путь
+  // секретов. Без вырезания гейт блокировал запись письма о самом гейте
+  // (живой случай 11.12). Анализ идёт по самому сценарию, без тел heredoc.
+  let cmd = command
+  for (const marker of ["EOF", "PY", "TXT", "JSON", "MD", "SH"]) {
+    const re = new RegExp("<<-?\\s*'?" + marker + "'?[^\\n]*\\n[\\s\\S]*?^\\s*" + marker + "\\s*$", "gm")
+    cmd = cmd.replace(re, " ")
+  }
+  const tokens = cmd.split(/[\s;|&<>()"'=,]+/).filter(Boolean)
   const touches = tokens.some((t) => isSecretPath(t))
   if (!touches) return false
-  return READ_VERBS_RE.test(command)
+  return READ_VERBS_RE.test(cmd)
 }
 
 export default Object.assign(async () => ({}), {

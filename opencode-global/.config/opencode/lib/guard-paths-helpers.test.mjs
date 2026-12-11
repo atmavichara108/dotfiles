@@ -133,6 +133,12 @@ test("bash: auth.json через python/jq блокируется", () => {
   assert.equal(bashReadsSecret("python3 -c 'import json,sys; json.load(open(\"/home/rudra/.local/share/opencode/auth.json\"))'"), true)
 })
 
+test("bash: heredoc с упоминанием пути — не чтение (данные)", () => {
+  const body = "read " + "~/.secrets/apinex.key"
+  const cmd = "cat > /tmp/opencode/letter.txt <<'EOF'\n" + body + "\nEOF\n"
+  assert.equal(bashReadsSecret(cmd), false)
+})
+
 test("bash: обычные команды не задеты", () => {
   assert.equal(bashReadsSecret("git status"), false)
   assert.equal(bashReadsSecret("cat /etc/hostname"), false)
