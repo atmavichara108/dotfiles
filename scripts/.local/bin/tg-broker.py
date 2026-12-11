@@ -1440,6 +1440,31 @@ class Broker:
         _sent_log(prof, topic_id, "topic_rename", "ok", None, "accepted")
         return {"ok": True, "id": topic_id, "title": title}
 
+    async def topic_set_closed(self, profile, topic_id, closed):
+        """Закрыть/открыть форум-топик чата профиля (заявка ЦУ 11.12).
+
+        Удаления топика в telethon 1.45 нет; «слишком много топиков» чиним
+        видимостью — closed=True. Состояние видно в topics (closed: true).
+        """
+        prof = self._prof(profile)
+        if not prof.get("chat_scope"):
+            raise ValueError(f"профиль {prof['name']}: чат не фиксирован")
+        try:
+            topic_id = int(topic_id)
+        except (TypeError, ValueError):
+            raise ValueError("topic обязателен (номер топика)")
+        # тот же гейт, что у send: чат фиксирован, огромное число = чужой чат
+        if abs(topic_id) > 100_000:
+            raise ValueError(
+                f"профиль {prof['name']}: {topic_id} похоже на id чата — отказ без сети")
+        ent = self._entity(profile)
+        from telethon.tl.functions.messages import EditForumTopicRequest
+        await self.client(EditForumTopicRequest(
+            peer=ent, topic_id=topic_id, closed=bool(closed)))
+        _sent_log(prof, topic_id, "topic_close" if closed else "topic_open",
+                  "ok", None, "accepted")
+        return {"ok": True, "id": topic_id, "closed": bool(closed)}
+
     async def handle(self, reader, writer):
         try:
             line = await reader.readline()
@@ -1469,6 +1494,8 @@ class Broker:
                 "dialogs": {"op", "profile", "limit"},
                 "topic_create": {"op", "profile", "title"},
                 "topic_rename": {"op", "profile", "topic", "title"},
+                "topic_close": {"op", "profile", "topic"},
+                "topic_open": {"op", "profile", "topic"},
             }
             unknown = sorted(set(req) - ALLOWED.get(op, {"op"}))
             if unknown:
@@ -1492,6 +1519,10 @@ class Broker:
                 res = {"ok": True, **(await self.resolve(req.get("address") or target))}
             elif op == "topic_create":
                 res = await self.topic_create(profile, req.get("title"))
+            elif op == "topic_close":
+                res = await self.topic_set_closed(profile, req.get("topic"), True)
+            elif op == "topic_open":
+                res = await self.topic_set_closed(profile, req.get("topic"), False)
             elif op == "topic_rename":
                 res = await self.topic_rename(profile, req.get("topic"),
                                               req.get("title"))
