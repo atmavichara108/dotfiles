@@ -31,11 +31,23 @@ sync_copy() {
   python3 -c "import os,sys,pathlib; f=pathlib.Path(sys.argv[1])/'tools'/'bench'/'sync-run.sh'; f.exists() and os.chmod(f,0o755)" "$COPY"
   local copy_sha live_sha
   copy_sha="$(sha256sum "$COPY/tools/bench/runner.py" | cut -c1-12)"
+<<<<<<< origin/main
   live_sha="$(sha256sum "$REPO/tools/bench/runner.py" 2>/dev/null | cut -c1-12)"
   echo "копия из origin/main: $copy_sha"
   # Живой каталог — нетрекаемая копия и расходится всегда (Ротатор 11.12):
   # строка говорит это вслух, чтобы открывший файл в дереве не думал, что им меряют.
   if [ -n "$live_sha" ] && [ "$live_sha" = "$copy_sha" ]; then
+=======
+  # В дереве файлов бенча может не быть вовсе (оставлена обёртка) — это норма,
+  # а не ошибка: «нет файла» и продолжаем.
+  live_sha="$(sha256sum "$REPO/tools/bench/runner.py" 2>/dev/null | cut -c1-12 || true)"
+  echo "копия из origin/main: $copy_sha"
+  # Живой каталог — нетрекаемая копия и расходится всегда (Ротатор 11.12):
+  # строка говорит это вслух, чтобы открывший файл в дереве не думал, что им меряют.
+  if [ -z "$live_sha" ]; then
+    echo "live: инструментов в дереве нет (оставлена обёртка) — прогон из копии"
+  elif [ "$live_sha" = "$copy_sha" ]; then
+>>>>>>> f0de91873b84ce65d8c43b908fd608fa7bd3704d
     echo "live: совпадает (можно и из дерева, но правило — только копия)"
   else
     echo "live: УСТАРЕЛ ($live_sha ≠ $copy_sha) — прогон идёт из копии, не из дерева"
