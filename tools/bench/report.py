@@ -94,6 +94,38 @@ def _faith_review_effective(rep):
     return rv.get("verdict"), bool(want) and real == want
 
 
+def _tools_sha():
+    """sha256[:12] по всем .py бенча, включая gates — чем собран прогон целиком.
+
+    runner_sha/report_sha покрывали два файла; инцидент изоляции 11.12 был в
+    model_call.py, который в те хеши не входил (пробел нашла Кафедра). Здесь —
+    весь набор: корневые модули + гейты.
+    """
+    import hashlib
+
+    root = Path(__file__).resolve().parent
+    out = {}
+    for f in sorted(root.glob("*.py")):
+        try:
+            out[f.name] = hashlib.sha256(f.read_bytes()).hexdigest()[:12]
+        except OSError:
+            out[f.name] = "?"
+    for f in sorted((root / "gates").glob("*.py")):
+        try:
+            out["gates/" + f.name] = hashlib.sha256(f.read_bytes()).hexdigest()[:12]
+        except OSError:
+            out["gates/" + f.name] = "?"
+    return out
+
+
+def tools_sha_combined():
+    """Один хеш на весь набор — для быстрой сверки «тот ли код гоняли»."""
+    import hashlib
+
+    line = ";".join(f"{k}:{v}" for k, v in sorted(_tools_sha().items()))
+    return hashlib.sha256(line.encode("utf-8")).hexdigest()[:12]
+
+
 def _quota(model_id):
     provider = (model_id or "").split("/", 1)[0]
     return "paid" if provider in PAID_PROVIDERS else "free"
@@ -167,6 +199,10 @@ class ReportWriter:
             # здесь, а не в переписке. sha инструментов на момент записи.
             "runner_sha": _tool_sha("tools/bench/runner.py"),
             "report_sha": _tool_sha("tools/bench/report.py"),
+            # tools_sha — все файлы бенча (Кафедра 11.12): runner_sha не покрывал
+            # model_call.py, а дыра изоляции была именно там.
+            "tools_sha": _tools_sha(),
+            "tools_sha_combined": tools_sha_combined(),
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "model_id": model_id,
             "status": result.get("status"),

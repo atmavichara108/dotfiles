@@ -38,7 +38,7 @@ from tools.bench.gates import (  # noqa: E402
     tool_gate, build_gate, reasoning_gate, fast_gate, vision_gate
 )
 from tools.bench.fidelity import fidelity_check, run_fixtures  # noqa: E402
-from tools.bench.report import ReportWriter  # noqa: E402
+from tools.bench.report import ReportWriter, tools_sha_combined  # noqa: E402
 from tools.bench.cost_guard import CostGuard  # noqa: E402
 from tools.bench import providers  # noqa: E402
 
@@ -446,6 +446,7 @@ def main():
 
     print(f"[bench] runner_sha={_s12('tools/bench/runner.py')} "
           f"report_sha={_s12('tools/bench/report.py')} "
+          f"tools_sha_combined={tools_sha_combined()} "
           f"copy={_P(__file__).resolve().parents[2]}", flush=True)
     reporter = ReportWriter()
 
