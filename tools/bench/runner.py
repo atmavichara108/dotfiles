@@ -448,6 +448,12 @@ def main():
           f"report_sha={_s12('tools/bench/report.py')} "
           f"tools_sha_combined={tools_sha_combined()} "
           f"copy={_P(__file__).resolve().parents[2]}", flush=True)
+    # Не молчать (ЦУ 11.12): permission из конфига в --standalone не применяется.
+    # Защита прогона — bwrap; если его нет, это видно здесь же.
+    import shutil as _sh
+    _bwrap = _sh.which("bwrap")
+    print(f"[bench] WARN permission в --standalone не применяется (проверено 11.12); "
+          f"изоляция: {'bwrap' if _bwrap else 'НЕТ (bwrap не найден!)'}", flush=True)
     reporter = ReportWriter()
 
     if args.command == "run":
