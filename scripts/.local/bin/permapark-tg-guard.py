@@ -42,9 +42,35 @@ SERVICE_JSON = os.path.expanduser("~/.config/opencode/service.json")
 OPENCODE_ENDPOINT = os.environ.get("OPENCODE_ENDPOINT", "http://127.0.0.1:49374")
 OPENCODE_SERVICE_USER = os.environ.get("OPENCODE_SERVICE_USER", "opencode")
 WAKE_TIMEOUT = 10.0
-# Адрес зова — только из юнита (канон: умолчаний в коде нет).
-WAKE_SID = os.environ.get("TG_WAKE_SESSION_ID", "")
-WAKE_TITLE = os.environ.get("TG_WAKE_SESSION_TITLE", "")
+UNIT = "permapark-tg-guard.service"
+
+
+def _unit_env() -> dict[str, str]:
+    """Environment своего юнита: CLI-проба должна видеть адрес зова без экспорта."""
+    out: dict[str, str] = {}
+    try:
+        import subprocess
+        r = subprocess.run(["systemctl", "--user", "show", UNIT,
+                            "-p", "Environment", "--value"],
+                           capture_output=True, text=True, timeout=5)
+        text = r.stdout.strip()
+        # формат: KEY=VAL KEY2="VAL WITH SPACE"
+        import shlex
+        for tok in shlex.split(text):
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                out[k] = v
+    except Exception:  # noqa: BLE001 — нет юнита/системы: работаем на env
+        pass
+    return out
+
+
+_UNIT_ENV = _unit_env()
+# Адрес зова: env → Environment юнита (канон «без умолчаний в коде» сохраняется:
+# значение всё равно приходит из юнита, код лишь читает его для CLI-пробы).
+WAKE_SID = os.environ.get("TG_WAKE_SESSION_ID") or _UNIT_ENV.get("TG_WAKE_SESSION_ID", "")
+WAKE_TITLE = (os.environ.get("TG_WAKE_SESSION_TITLE")
+              or _UNIT_ENV.get("TG_WAKE_SESSION_TITLE", ""))
 # Владелец аккаунта: его сообщения не будим (он и так в курсе).
 OWNER = os.environ.get("TG_OWNER_USER", "AllIsMaya")
 
@@ -146,6 +172,32 @@ def _resolve_session(tok: str) -> str | None:
     return None
 
 
+
+def dry_probe() -> dict:
+    """Проверить всё, кроме POST: резолв сессии, токен, эндпоинт. Не будит."""
+    res = {"probe": "dry", "resolve": "no", "auth": "no", "sid": None, "err": None}
+    tok = _service_token()
+    if not tok:
+        res["err"] = "no service token"
+        return res
+    res["auth"] = "ok"
+    sid = WAKE_SID or _resolve_session(tok)
+    if not sid:
+        res["err"] = f"session not found (title {WAKE_TITLE!r})"
+        return res
+    res["resolve"] = "ok"
+    res["sid"] = sid
+    try:
+        req = urllib.request.Request(
+            f"{OPENCODE_ENDPOINT}/api/session/{sid}",
+            headers={"Authorization": _basic_auth(tok)})
+        with urllib.request.urlopen(req, timeout=WAKE_TIMEOUT) as r:
+            res["http"] = r.status
+    except Exception as e:  # noqa: BLE001
+        res["http"] = f"{type(e).__name__}"
+        res["err"] = str(e)[:120]
+    return res
+
 def wake(row: dict) -> tuple[str, str]:
     """Разбудить сессию рабочей группы. Возвращает (status, err), не бросает."""
     global _coord_sid
@@ -212,8 +264,8 @@ def handle_row(row: dict, probe: bool = False, force_wake: bool = False) -> dict
     # Пункт 4: события СТРИМА с пустым/пробным автором не будят. Явная CLI-проба
     # (force_wake) — осознанный тест зова, иначе зов становился непроверяемым:
     # «зелёное там, где не мерили» (ЦУ 11.12).
-    stream_ok = (isinstance(row.get("id"), int) and sender and sender != OWNER
-                 and not is_probe)
+    stream_ok = (isinstance(row.get("id"), int) and row.get("id") > 0
+                 and sender and sender != OWNER and not is_probe)
     if not out and (force_wake or stream_ok):
         status, err = wake(row)
         entry["wake"] = status
@@ -233,19 +285,41 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0
     probe_text = None
+    wake_now = False
+    if "--wake-now" in argv:
+        wake_now = True
     if "--probe-wake" in argv:
         i = argv.index("--probe-wake")
         probe_text = argv[i + 1] if i + 1 < len(argv) else ""
+    for flag, attr in (("--wake-title", "WAKE_TITLE"), ("--wake-sid", "WAKE_SID")):
+        if flag in argv:
+            j = argv.index(flag)
+            if j + 1 < len(argv):
+                globals()[attr] = argv[j + 1]
     if "--probe-null" in argv:
         entry = handle_row({"id": None, "topic": None, "from": None,
                             "date": None, "text": ""}, probe=True)
         print(json.dumps(entry, ensure_ascii=False))
         return 0
-    if probe_text is not None:
-        row = {"id": 0, "topic": None, "from": "probe", "date": None,
-               "text": probe_text or "probe"}
-        # осознанный тест зова: вызываем wake(), а не «скипаем как пробу»
-        entry = handle_row(row, probe=True, force_wake=True)
+    if probe_text is not None and not wake_now:
+        # DRY-RUN: всё проверяем, сессию не будим (пять проб разбудили WG зря —
+        # правило «не мешать работе», ЦУ 11.12).
+        res = dry_probe()
+        entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                 "id": 0, "from": "probe", "text_preview": (probe_text or "probe")[:PREVIEW],
+                 "probe": True, "wake": "skipped", "dry": res}
+        try:
+            journal_append(entry)
+        except Exception:  # noqa: BLE001
+            pass
+        print(json.dumps(entry, ensure_ascii=False))
+        return 0 if res.get("resolve") == "ok" and res.get("auth") == "ok" else 1
+    if wake_now:
+        # КОНТРОЛЬНЫЙ реальный зов — только по договорённости, помечается control:true
+        row = {"id": 0, "topic": None, "from": "control", "date": None,
+               "text": probe_text or "control wake"}
+        entry = handle_row(row, probe=False, force_wake=True)
+        entry["control"] = True
         print(json.dumps(entry, ensure_ascii=False))
         return 0 if entry.get("wake") == "ok" else 1
 
