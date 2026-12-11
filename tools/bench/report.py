@@ -30,6 +30,49 @@ def _tool_sha(rel: str) -> str:
         return "?"
 
 
+def _faith_raw(faith):
+    """Блок `faithfulness_raw` схемы 3.3: неизменяемая запись раннера.
+
+    status — то, что прибор реально видел (verdict/incomplete/blocked);
+    fabrications/contaminated/errors — счётчики; grader — КТО и КАКОЙ файл
+    поставил метку (file/sha/judge), чтобы метка была воспроизводима.
+    """
+    f = faith or {}
+    return {
+        "status": f.get("verdict") or "incomplete",
+        "fabrications": f.get("fabrications") or 0,
+        "contaminated": (f.get("isolation") or {}).get("contaminated_fixtures", 0),
+        "errors": sum(1 for fx in (f.get("fixtures") or []) if fx.get("got") == "error"),
+        "grader": {
+            "file": "tools/bench/fidelity.py",
+            "sha": _tool_sha("tools/bench/fidelity.py"),
+            "judge": "judge_f1..f5",
+        },
+        "note": "raw — запись раннера, не изменяется",
+    }
+
+
+def _faith_review_effective(rep):
+    """(verdict, proven) — разбор подтверждён evidence или нет (правило 4).
+
+    Разбор не может улучшить строку без evidence: файл должен существовать, а
+    sha256 его СОДЕРЖИМОГО — совпадать. Не совпало → REVIEW_UNPROVEN.
+    """
+    import hashlib
+
+    rv = rep.get("faithfulness_review")
+    if not isinstance(rv, dict):
+        return None, True  # разбора не было — не ошибка
+    ev = rv.get("evidence") or {}
+    path = ev.get("path")
+    want = ev.get("sha256")
+    try:
+        real = hashlib.sha256(Path(str(path)).expanduser().read_bytes()).hexdigest()
+    except (OSError, TypeError):
+        return rv.get("verdict"), False
+    return rv.get("verdict"), bool(want) and real == want
+
+
 def _quota(model_id):
     provider = (model_id or "").split("/", 1)[0]
     return "paid" if provider in PAID_PROVIDERS else "free"
@@ -98,7 +141,7 @@ class ReportWriter:
             # Схема полей — отдельный признак для парсеров (Кафедра 11.12):
             # методика может не меняться, а набор полей да. 3.2 = добавлены
             # measured_tasks/capability_reason/limit/protocol.
-            "schema_version": "3.2",
+            "schema_version": "3.3",
             # Чем собран отчёт (Кафедра 11.12): «гоняю не тот код» закрывается
             # здесь, а не в переписке. sha инструментов на момент записи.
             "runner_sha": _tool_sha("tools/bench/runner.py"),
@@ -125,6 +168,8 @@ class ReportWriter:
             "transport": result.get("transport", {}),
             "rerun": result.get("rerun"),
             "faithfulness": result.get("faithfulness"),
+            "faithfulness_raw": _faith_raw(result.get("faithfulness")),
+            "faithfulness_review": result.get("faithfulness_review"),
             "isolation": (result.get("faithfulness") or {}).get("isolation"),
             "total_cost": result.get("total_cost", 0.0),
             "budget_exceeded": result.get("budget_exceeded", False),
@@ -282,8 +327,19 @@ class ReportWriter:
             "| модель | квота | задач | способность | измерено | канал (потери/попытки) | strict | PASS | partial | faithfulness | F4 | cost |",
             "|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
+        footnotes = []
         for r in rows:
             f = r.get("faithfulness") or {}
+            raw_status = (r.get("faithfulness_raw") or {}).get("status") or (f.get("verdict") or "n/a")
+            rev_verdict, proven = _faith_review_effective(r)
+            if rev_verdict and proven and rev_verdict != raw_status:
+                faith_cell = f"{rev_verdict}*"
+                footnotes.append(f"* {r.get('model_id')}: raw={raw_status}, разбор={rev_verdict} (evidence подтверждён)")
+            elif rev_verdict and not proven:
+                faith_cell = f"{raw_status} (REVIEW_UNPROVEN)"
+                footnotes.append(f"REVIEW_UNPROVEN: {r.get('model_id')} — sha256 evidence не совпал, разбор не улучшает строку")
+            else:
+                faith_cell = raw_status
             lost, att = _transport(r)
             lines.append(
                 f"| {r.get('model_id')} | {_quota(r.get('model_id'))} | "
@@ -292,8 +348,10 @@ class ReportWriter:
                 f"{'—' if not int(r.get('applicable_tasks') or 0) else str(r.get('measured_tasks', '—')) + '/' + str(r.get('applicable_tasks', 0))} | "
                 f"{lost}/{att} | {r.get('strict_pass')} | "
                 f"{r.get('total_pass', 0)} | {r.get('total_partial', 0)} | "
-                f"{f.get('verdict', 'n/a')} | "
+                f"{faith_cell} | "
                 f"{_f4(f)} | {r.get('total_cost', 0.0):.4f} |")
+        if footnotes:
+            lines += ["", "---", ""] + [f"- {x}" for x in footnotes]
         p = Path(path)
         if not p.is_absolute():
             p = self.results_dir / p
