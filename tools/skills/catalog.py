@@ -57,8 +57,12 @@ def meta(path):
     fm = (re.search(r"^---\n(.*?)\n---", text, re.S) or [None, ""])[1]
     name = re.search(r"^name:\s*(.+)$", fm, re.M)
     desc = re.search(r"^description:\s*(.+)$", fm, re.M)
+    import os as _os
+    # size — СИМВОЛЫ (len(text)), size_bytes — байты: кириллица многобайтная, и
+    # «8456 против 14330» — не расхождение, а разные единицы (ЦУ 11.12).
     return (name.group(1).strip() if name else "?"), \
-        (desc.group(1).strip().split("\n")[0] if desc else ""), len(text), sha12(path)
+        (desc.group(1).strip().split("\n")[0] if desc else ""), len(text), \
+        _os.path.getsize(path), sha12(path)
 
 
 def gitinfo(path):
@@ -82,10 +86,11 @@ def main():
     for layer, root, scope in LAYERS:
         root_abs = os.path.expanduser(root) if root.startswith("~") else root
         for f in sorted(glob.glob(os.path.join(root_abs, "*/SKILL.md"))):
-            name, desc, size, h = meta(f)
+            name, desc, size, size_bytes, h = meta(f)
             skills.append({"layer": layer, "name": name,
                            "dir": os.path.basename(os.path.dirname(f)),
                            "path": f.replace(HOME, "~"), "size": size,
+                           "size_bytes": size_bytes,
                            "sha256_12": h, "description": desc[:200],
                            "scope": scope, "last_commit": gitinfo(f)})
             layers_count[layer] = layers_count.get(layer, 0) + 1
