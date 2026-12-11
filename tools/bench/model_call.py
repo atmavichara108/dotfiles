@@ -116,6 +116,29 @@ def _sandbox_config():
 BWRAP = "/usr/bin/bwrap"
 
 
+
+
+def _stage_attachment(path):
+    """Скопировать вложение в песочницу (rw) и вернуть её путь.
+
+    CLI резолвит `-f` относительно cwd = песочница; путь в копии инструмента
+    внутри bwrap не виден (или виден ro, но CLI его не находит). Копия в
+    песочнице решает обе проблемы и не открывает модель копию инструмента.
+    """
+    import shutil
+
+    dst_dir = os.path.join(_sandbox(), "attachments")
+    os.makedirs(dst_dir, mode=0o700, exist_ok=True)
+    dst = os.path.join(dst_dir, os.path.basename(path))
+    if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(path):
+        shutil.copy2(path, dst)
+    return dst
+
+def _copy_root():
+    """Корень копии инструмента (там, где tools/bench/assets) — виден в bwrap ro."""
+    return os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+
 def _bwrap(cmd, home_dir):
     """Обернуть команду в bubblewrap: ФС хоста модели не видна (ИНЦИДЕНТ 11.12).
 
@@ -155,8 +178,7 @@ def _bwrap(cmd, home_dir):
     # Копия инструмента (tasks + assets) — ro внутри bwrap. Без этого vision
     # падал «File not found: .../bench-origin/.../assets/...» и помечался как
     # transport (P0 Ротатора 11.12): файл не пропал, он не смонтирован.
-    copy_root = os.path.dirname(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))))
+    copy_root = _copy_root()
     if os.path.isdir(copy_root):
         args += ["--ro-bind", copy_root, copy_root]
     for rw in (os.path.join(real_home, ".local", "share", "opencode"),
@@ -180,7 +202,7 @@ def _classify_error_kind(text):
         return "transport"
     missing = ("file not found", "no such file", "enoent", "cannot find the file",
                "файл не найден", "нет такого файла")
-    ours = ("/tools/bench/assets/", "/bench-origin/", "bench-sandbox/",
+    ours = ("tools/bench/assets/", "bench-origin/", "bench-sandbox/",
             "attachment", "вложен")
     if any(k in low for k in missing) and any(k in low for k in ours):
         return "fixture_missing"
@@ -219,13 +241,25 @@ def call_model(model_id, prompt, attachments=None):
     start = time.time()
     cmd = [
         "opencode", "run",
-        "--standalone",  # приватный сервер: env ROTATOR_DISABLED доходит до плагина
+        # --standalone НЕ используется при вложениях: в этой сборке `-f` +
+        # --standalone зависает (проверено 11.12: 90 с без вывода, вне bwrap,
+        # с --auto и без), а без --standalone тот же вызов отвечает за 19 с.
+        # Поэтому vision идёт через службу; это фиксируется в отчёте.
+        *([] if attachments else ["--standalone"]),
         "-m", model_id,
         "--format", "json",
     ]
     if attachments:
+        staged = []
         for a in attachments:
-            cmd.extend(["-f", a])
+            full = a if os.path.isabs(a) else os.path.join(_copy_root(), a)
+            if not os.path.exists(full):
+                # Наш файл отсутствует — это fixture_missing, не канал (P0 11.12)
+                return _failure(f"fixture_missing: {a}", "fixture_missing",
+                                time.time() - start)
+            staged.append(_stage_attachment(full))
+        for full in staged:
+            cmd.extend(["-f", full])
     # Промпт — через stdin, НЕ аргументом: argv ограничен MAX_ARG_STRLEN (128 КБ),
     # и задача с большим промптом падала Errno 7, записываясь как ошибка модели
     # (Ротатор 11.12, карта глюков п.30). Класс INC-28: инструмент говорит
