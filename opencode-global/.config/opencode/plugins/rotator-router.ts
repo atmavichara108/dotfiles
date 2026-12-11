@@ -190,6 +190,59 @@ function contextOf(admitted: Admission, provider: string, model: string): number
   return admitted.get(`${provider}\u0000${model}`)?.context ?? null
 }
 
+// Сколько контекста сессия держит сейчас. ВАЖНО: session.tokens — накопительный
+// расход за всю сессию (сумма входов по всем запросам: сотни миллионов на
+// долгоживущих сессиях), он НЕ равен занятому окну. Реальный размер — tokens
+// ПОСЛЕДНЕГО ответа ассистента (вход+выход одного запроса). Цепочка: context()
+// читается лениво, только когда session.tokens подозрительно велик.
+async function sessionNeed(ctx: any, sessionID: string): Promise<number> {
+  try {
+    const info = await ctx.session.get({ sessionID })
+    const t = asRecord(asRecord(info).tokens)
+    const total = (Number(t.input) || 0) + (Number(t.output) || 0)
+    if (!(Number.isFinite(total) && total > 0)) return 0
+    // Малый накопительный итог — сессия короткая, он и есть занятый контекст.
+    if (total < 500_000) return total
+    // Длинная сессия: ищем последний ответ ассистента с токенами.
+    try {
+      const msgs = await ctx.session.context({ sessionID })
+      for (let i = (msgs?.length ?? 0) - 1; i >= 0; i--) {
+        const m = asRecord(msgs?.[i])
+        if (String(m.type) !== "assistant") continue
+        const mt = asRecord(m.tokens)
+        const last = (Number(mt.input) || 0) + (Number(mt.output) || 0)
+        if (Number.isFinite(last) && last > 0) return last
+      }
+    } catch {}
+    // Достать последний запрос не удалось — считаем по максимуму осторожно:
+    // известное окно не позволит смене, но пин останется на месте (безопасно).
+    return Number.POSITIVE_INFINITY
+  } catch {
+    return 0
+  }
+}
+
+// Влезает ли занятое в окно кандидата. Запас 25% — иначе сессия приедет сразу
+// в компакцию. Неизвестное окно допустимо только для пустой сессии: доказать,
+// что оно не меньше занятого, нечем.
+function fitsContext(ctxCand: number | null, need: number): boolean {
+  if (ctxCand === null) return need === 0
+  return need === 0 || ctxCand >= need * 1.25
+}
+
+// Окно сессии только растёт: понижение при живой истории запрещено.
+// Дефект 11.12 (карта глюков п.42): плагин на каждом промпте переключал модель
+// заново и уводил сессию с 1M на 256K; история не влезала, компакция падала
+// («summary reached the output token limit»), сессия тихо умирала — на каждом
+// новом письме снова. Теперь смена возможна, только если окно не уменьшилось.
+// Допуск 3%: каталоги провайдеров округляют окно по-разному (stepfun 1 024 000
+// против deepseek 1 048 576 — разница 2,3% на одном и том же «1M»); без него
+// честный переход 1M→1M между провайдерами блокировался бы арифметикой.
+function mayShrink(ctxNow: number | null, ctxCand: number | null): boolean {
+  if (ctxNow === null || ctxCand === null) return false
+  return ctxCand >= ctxNow * 0.97
+}
+
 function poolEnabled(): (provider: string, model: string) => boolean {
   const d = readJson(join(ROUTING_DIR, "pool.json"))
   const providers: any = d?.providers ?? {}
@@ -406,15 +459,58 @@ export default Plugin.define({
         // а не list[0]. Карантин/лимиты уже отфильтрованы pickCandidates —
         // hash не выбирает из карантина.
         const agentKey = String(ev.agentID ?? ev.agent ?? "") || fromAgent || sessionID
-        const offset = pickOffset(agentKey, cls, list.length)
-        const pick = list[offset]
-        if (!pick) return // нет кандидатов — пины остаются
         const existing = sessionState.get(sessionID)
+        // Занятый контекст сессии и окно текущей модели (п.42).
+        let needTokens: number
+        try {
+          needTokens = await sessionNeed(ctx, sessionID)
+        } catch { needTokens = 0 }
+        const ctxNow = fromProvider && fromModel ? contextOf(admitted, fromProvider, fromModel) : null
+        // Кандидаты, в чьё окно влезает уже занятое. Нет таких — не трогаем пин.
+        const fits = list.filter((c) => fitsContext(contextOf(admitted, c.provider, c.model), needTokens))
+        if (fits.length === 0) {
+          journal({
+            ts: Math.floor(Date.now() / 1000), session_id: sessionID,
+            agent: role, class: cls, role, from_provider: fromProvider, from_model: fromModel,
+            to_provider: null, to_model: null, reason: "skip", guard: "context_fit",
+            need_tokens: needTokens, ctx_now: ctxNow, candidates: list.length,
+          })
+          return // окно не подтверждено — пин остаётся
+        }
+        const offset = pickOffset(agentKey, cls, fits.length)
+        // Сдвиг от агента, но по кругу — первый кандидат, который не уменьшает окно.
+        let pick: Candidate | undefined
+        let pickedIndex = 0
+        for (let i = 0; i < fits.length; i++) {
+          const idx = (offset + i) % fits.length
+          const c = fits[idx]
+          if (!existing || mayShrink(ctxNow, contextOf(admitted, c.provider, c.model))) {
+            pick = c; pickedIndex = idx; break
+          }
+        }
+        if (!pick) {
+          // Живая сессия на модели с неизвестным/меньшим окном: смена запрещена.
+          journal({
+            ts: Math.floor(Date.now() / 1000), session_id: sessionID,
+            agent: role, class: cls, role, from_provider: fromProvider, from_model: fromModel,
+            to_provider: null, to_model: null, reason: "skip", guard: "context_shrink",
+            need_tokens: needTokens, ctx_now: ctxNow, candidates: fits.length,
+          })
+          sessionState.set(sessionID, { role: cls, index: 0, prev: existing?.prev })
+          persist()
+          return
+        }
+        // Та же модель — переключать нечего (762 из 1015 записей журнала были
+        // переключением «в себя»): состояние обновляем, вызов пропускаем.
+        if (fromProvider === pick.provider && fromModel === pick.model) {
+          sessionState.set(sessionID, { role: cls, index: pickedIndex, prev: existing?.prev })
+          persist()
+          return
+        }
         const prevModel = existing?.prev
-          ?? ((fromProvider && fromModel && !(fromProvider === pick.provider && fromModel === pick.model))
-            ? { providerID: fromProvider, id: fromModel } : undefined)
+          ?? (fromProvider && fromModel ? { providerID: fromProvider, id: fromModel } : undefined)
         // sticky: первый выбор — offset (не 0), дальше failover идёт по list[index+1]
-        sessionState.set(sessionID, { role: cls, index: offset, prev: prevModel })
+        sessionState.set(sessionID, { role: cls, index: pickedIndex, prev: prevModel })
         persist()
         await ctx.session.switchModel({
           sessionID,
@@ -426,6 +522,8 @@ export default Plugin.define({
           from_model: fromModel, to_provider: pick.provider,
           to_model: pick.model, reason: "prompt-class",
           pick: "hash", offset, agent_key: agentKey,
+          need_tokens: needTokens, ctx_now: ctxNow,
+          ctx_pick: contextOf(admitted, pick.provider, pick.model),
         })
       } catch (e) {
         log("prompt hook: деградация", String(e))
@@ -434,7 +532,7 @@ export default Plugin.define({
 
     // experimental.model.resolve: primary — sticky (не трогаем); compaction/title —
     // дешёвая модель ТОГО ЖЕ провайдера (иначе unavailable).
-    await ctx.session.hook("experimental.model.resolve", (event: any) => {
+    await ctx.session.hook("experimental.model.resolve", async (event: any) => {
       if (DISABLED) return
       try {
         const ev = asRecord(event)
@@ -442,6 +540,15 @@ export default Plugin.define({
         const model = asRecord(ev.model)
         const providerID = String(model.providerID ?? "")
         if (!providerID) return
+        // Большую историю сводит только сильная модель: дешёвая «fast» упирается
+        // в лимит вывода и сводка обрывается («Compaction summary reached the
+        // output token limit» — дефект 11.12, п.42). Порог 100k — эмпирический:
+        // до него сводка дешёвой моделью проходит.
+        let needTokens = 0
+        try {
+          const sid = String(ev.sessionID ?? "")
+          if (sid) needTokens = await sessionNeed(ctx, sid)
+        } catch {}
         const cheap = (routing?.candidates["fast"] ?? []).find(
           (c) => c.provider === providerID && permits(admitted, c.provider, c.model, "fast") && enabled(c.provider, c.model),
         )
@@ -451,10 +558,13 @@ export default Plugin.define({
           // Оба контекста должны быть известны и не уменьшаться.
           const ctxNow = contextOf(admitted, providerID, model.id)
           const ctxCheap = contextOf(admitted, cheap.provider, cheap.model)
-          if (ctxNow !== null && ctxCheap !== null && ctxCheap >= ctxNow) {
+          const bigHistory = needTokens >= 100_000
+          if (!bigHistory && ctxNow !== null && ctxCheap !== null && ctxCheap >= ctxNow) {
             ev.model = { providerID, id: cheap.model }
             // D5: проба факта — видно в логе сервера, что мутация применилась
             log("model.resolve kind=", ev.kind, "→", providerID, cheap.model)
+          } else {
+            log("model.resolve kind=", ev.kind, "остаётся на сильной модели (need=", needTokens, ")")
           }
         }
       } catch (e) {
@@ -478,29 +588,59 @@ export default Plugin.define({
           const cur = asRecord(ev.model)
           const curProvider = String(cur.providerID ?? "")
           const curModel = String(cur.id ?? "")
+          let needNow = 0
+          try { needNow = await sessionNeed(ctx, sessionID) } catch {}
           if (curProvider && curModel) {
             const resetMs = parseResetMs(errText)
             quarantine(curProvider, curModel, resetMs ? Math.max(60_000, resetMs - Date.now()) : DEFAULT_LIMIT_MS)
           }
-          try {
-            await ctx.session.switchModel({ sessionID, model: { providerID: prev.providerID, id: prev.id } })
-          } catch {}
-          sessionState.set(sessionID, { ...st, index: 0 })
-          persist()
-          journal({
-            ts: Math.floor(Date.now() / 1000), session_id: sessionID,
-            agent: st.role, class: st.role, role: st.role,
-            from_provider: curProvider || null, from_model: curModel || null,
-            to_provider: prev.providerID, to_model: prev.id,
-            reason: "failover", error: "rate_limit",
-          })
-          ev.decision = { retry: true, delay: 0 }
-          return
+          // Откат на прежнюю модель — тоже только если её окно вмещает историю (п.42).
+          const backCtx = contextOf(admitted, prev.providerID, prev.id)
+          const canBack = fitsContext(backCtx, needNow)
+          if (canBack) {
+            try {
+              await ctx.session.switchModel({ sessionID, model: { providerID: prev.providerID, id: prev.id } })
+            } catch {}
+            sessionState.set(sessionID, { ...st, index: 0 })
+            persist()
+            journal({
+              ts: Math.floor(Date.now() / 1000), session_id: sessionID,
+              agent: st.role, class: st.role, role: st.role,
+              from_provider: curProvider || null, from_model: curModel || null,
+              to_provider: prev.providerID, to_model: prev.id,
+              reason: "failover", error: "rate_limit",
+              need_tokens: needNow, ctx_prev: backCtx,
+            })
+            ev.decision = { retry: true, delay: 0 }
+          } else {
+            // Прежняя модель меньше занятого — откат не делаем, идём по списку ниже.
+            journal({
+              ts: Math.floor(Date.now() / 1000), session_id: sessionID,
+              agent: st.role, class: st.role, role: st.role,
+              from_provider: curProvider || null, from_model: curModel || null,
+              to_provider: null, to_model: null, reason: "skip", guard: "rollback_context",
+              need_tokens: needNow, ctx_prev: backCtx,
+            })
+          }
+          if (canBack) return
         }
         const list = pickCandidates(routing, st.role, admitted, enabled)
-        const next = list[st.index + 1]
+        // Failover тоже не должен уводить на меньшее окно: сессия с историей
+        // упадёт в компакцию (п.42). Берём следующего кандидата, который влезает.
+        let needTokens = 0
+        try { needTokens = await sessionNeed(ctx, sessionID) } catch {}
+        const cur = asRecord(ev.model)
+        const curProvider = String(cur.providerID ?? "")
+        const curModel = String(cur.id ?? "")
+        const ctxNow = curProvider && curModel ? contextOf(admitted, curProvider, curModel) : null
+        const next = list
+          .slice(st.index + 1)
+          .find((c) =>
+            fitsContext(contextOf(admitted, c.provider, c.model), needTokens) &&
+            (!curProvider || mayShrink(ctxNow, contextOf(admitted, c.provider, c.model))),
+          )
         if (next) {
-          st.index += 1
+          st.index = list.indexOf(next)
           sessionState.set(sessionID, st)
           persist()
           await ctx.session.switchModel({
@@ -511,9 +651,19 @@ export default Plugin.define({
           journal({
             ts: Math.floor(Date.now() / 1000), session_id: sessionID,
             agent: st.role, class: st.role, role: st.role,
-            from_provider: null, from_model: null,
+            from_provider: curProvider || null, from_model: curModel || null,
             to_provider: next.provider, to_model: next.model,
             reason: "failover",
+            need_tokens: needTokens, ctx_now: ctxNow,
+            ctx_next: contextOf(admitted, next.provider, next.model),
+          })
+        } else {
+          journal({
+            ts: Math.floor(Date.now() / 1000), session_id: sessionID,
+            agent: st.role, class: st.role, role: st.role,
+            from_provider: curProvider || null, from_model: curModel || null,
+            to_provider: null, to_model: null, reason: "skip", guard: "failover_context",
+            need_tokens: needTokens, ctx_now: ctxNow,
           })
         }
       } catch (e) {
