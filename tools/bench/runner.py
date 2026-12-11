@@ -254,6 +254,13 @@ def run_model(model_id, tasks, k=3, cost_guard=None, with_faithfulness=True):
         for task in cat_tasks:
             r = run_task_k_times(task, gate_fn, model_id, k, caps)
             all_results.append(r)
+            # Прогресс-строка (Кафедра 10.12): прогон без вывода — «вера вместо
+            # наблюдения». Модель, задача, статус, секунды; flush обязателен.
+            dur = sum(float(a.get("duration") or 0) or (float(a.get("model_ms") or 0) / 1000)
+                      for a in r.get("attempts") or [])
+            lim = next((a.get("limit") for a in r.get("attempts") or [] if a.get("limit")), "")
+            print(f"  [{model_id}] {task.get('id')} {r['status']}"
+                  f"{' ' + lim if lim else ''} {dur:.1f}s", flush=True)
             total_cost += r["cost"]
             if cost_guard:
                 cost_guard.add_cost(r["cost"])
