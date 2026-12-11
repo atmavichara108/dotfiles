@@ -36,6 +36,7 @@ import tg_broker_client as bc  # noqa: E402
 PROFILE = "permapark"
 STATE_DIR = os.path.expanduser("~/.local/state/permapark-tg")
 JOURNAL = os.path.join(STATE_DIR, "guard-journal.jsonl")
+LASTID_FILE = os.path.join(STATE_DIR, "guard-last-id")
 PREVIEW = 200
 SERVICE_JSON = os.path.expanduser("~/.config/opencode/service.json")
 OPENCODE_ENDPOINT = os.environ.get("OPENCODE_ENDPOINT", "http://127.0.0.1:49374")
@@ -61,14 +62,53 @@ def journal_append(entry: dict) -> None:
 
 
 def last_id() -> int:
-    """Последний отражённый id (чтобы рестарт не будил историю)."""
+    """Последний отражённый id: файл состояния, иначе хвост журнала.
+
+    Файл нужен, потому что журнал ротируется/читается хвостом: при
+    переподключении без него watch начинал с 0 и уже виденное писалось снова
+    (дубли id 41/42/45 — заявка ЦУ 11.12).
+    """
+    try:
+        with open(LASTID_FILE, encoding="utf-8") as f:
+            v = int((f.read() or "0").strip() or 0)
+            if v >= 0:
+                return v
+    except Exception:  # noqa: BLE001 — файла нет — берём журнал
+        pass
     try:
         with open(JOURNAL, encoding="utf-8") as f:
-            lines = f.readlines()[-500:]
+            lines = f.readlines()[-2000:]
         ids = [json.loads(x).get("id") for x in lines if x.strip()]
         return max([i for i in ids if isinstance(i, int)], default=0)
-    except Exception:  # noqa: BLE001 — нет журнала = начинаем с нуля
+    except Exception:  # noqa: BLE001
         return 0
+
+
+def save_last_id(mid: int) -> None:
+    try:
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        fd = os.open(LASTID_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(str(int(mid)))
+    except Exception:  # noqa: BLE001 — вспомогательный файл
+        pass
+
+
+def seen_ids() -> set[int]:
+    """id, уже отражённые в журнале (дедуп повторной доставки)."""
+    out: set[int] = set()
+    try:
+        with open(JOURNAL, encoding="utf-8") as f:
+            for line in f.readlines()[-5000:]:
+                try:
+                    mid = json.loads(line).get("id")
+                    if isinstance(mid, int):
+                        out.add(mid)
+                except Exception:  # noqa: BLE001
+                    continue
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 def _service_token():
@@ -139,8 +179,22 @@ def wake(row: dict) -> tuple[str, str]:
     return "failed", last_err
 
 
+SEEN: set[int] = set()
+REPEATS = {"n": 0}
+
+
 def handle_row(row: dict, probe: bool = False) -> dict:
-    """Одна обработка: журнал первым, wake best-effort."""
+    """Одна обработка: журнал первым, wake best-effort.
+
+    Пустое событие (id=None) — только аудит: будить нечего. Повторная
+    доставка (id уже в журнале) — не пишем и не будим (иначе двойной wake).
+    """
+    mid = row.get("id")
+    if isinstance(mid, int):
+        if mid in SEEN and not probe:
+            REPEATS["n"] += 1
+            return {"id": mid, "skipped": "repeat", "wake": "skipped"}
+        SEEN.add(mid)
     entry = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "id": row.get("id"),
@@ -152,7 +206,9 @@ def handle_row(row: dict, probe: bool = False) -> dict:
     if probe:
         entry["probe"] = True
     out = bool(row.get("out"))
-    if not out and str(row.get("from") or "") != OWNER:
+    sender = str(row.get("from") or "").strip()
+    # будим только по реальному сообщению: есть id, есть автор, автор — не владелец
+    if not out and isinstance(row.get("id"), int) and sender and sender != OWNER:
         status, err = wake(row)
         entry["wake"] = status
         if err:
@@ -174,6 +230,11 @@ def main(argv: list[str]) -> int:
     if "--probe-wake" in argv:
         i = argv.index("--probe-wake")
         probe_text = argv[i + 1] if i + 1 < len(argv) else ""
+    if "--probe-null" in argv:
+        entry = handle_row({"id": None, "topic": None, "from": None,
+                            "date": None, "text": ""}, probe=True)
+        print(json.dumps(entry, ensure_ascii=False))
+        return 0
     if probe_text is not None:
         row = {"id": 0, "topic": None, "from": "probe", "date": None,
                "text": probe_text or "probe"}
@@ -190,6 +251,7 @@ def main(argv: list[str]) -> int:
     signal.signal(signal.SIGINT, _stop)
 
     min_id = last_id()
+    SEEN.update(seen_ids())
     print(f"permapark-tg-guard: старт, профиль {PROFILE}, min_id={min_id}, "
           f"журнал {JOURNAL}", flush=True)
     while not stop["v"]:
@@ -204,6 +266,7 @@ def main(argv: list[str]) -> int:
                 mid = entry.get("id")
                 if isinstance(mid, int) and mid > min_id:
                     min_id = mid
+                    save_last_id(mid)
                 if entry.get("probe"):
                     continue
                 print(f"permapark-tg-guard: id={mid} from={entry.get('from')} "
