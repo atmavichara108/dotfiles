@@ -1004,6 +1004,17 @@ class Broker:
             raise ValueError("download_to: message_id обязателен")
         root = os.path.realpath(HOST_DOWNLOAD_ROOT)
         os.makedirs(root, mode=0o700, exist_ok=True)
+        # Каталог назначения проверяем ДО сети: отказ не должен требовать
+        # похода к Telegram (и проверяется без реального message_id).
+        target_dir = os.path.realpath(os.path.expanduser(dest)) if dest else root
+        allowed_dirs = [root]
+        if str(target) in PROJECT_SOURCES_TARGETS:
+            allowed_dirs.append(os.path.realpath(os.path.expanduser(PROJECT_SOURCES)))
+        if not any(target_dir == d or target_dir.startswith(d + os.sep)
+                   for d in allowed_dirs):
+            raise ValueError(
+                f"каталог назначения {target_dir!r} вне разрешённых "
+                f"{allowed_dirs} — отказ")
         ent = None
         if target not in (None, "", "chat"):
             if self._is_address(target) or str(target).lstrip("-").isdigit():
@@ -1042,18 +1053,6 @@ class Broker:
                 f"файл {size_known} байт больше лимита "
                 f"{HOST_DOWNLOAD_MAX_BYTES} — отказ")
 
-        target_dir = os.path.realpath(os.path.expanduser(dest)) if dest else root
-        allowed_dirs = [root]
-        # Проектный каталог разрешён ТОЛЬКО для своего target (ЦУ 11.12);
-        # для остальных dest по-прежнему ограничен HOST_DOWNLOAD_ROOT.
-        if str(target) in PROJECT_SOURCES_TARGETS:
-            proj = os.path.realpath(os.path.expanduser(PROJECT_SOURCES))
-            allowed_dirs.append(proj)
-        if not any(target_dir == d or target_dir.startswith(d + os.sep)
-                   for d in allowed_dirs):
-            raise ValueError(
-                f"каталог назначения {target_dir!r} вне разрешённых "
-                f"{allowed_dirs} — отказ")
         os.makedirs(target_dir, mode=0o700, exist_ok=True)
         final = os.path.join(target_dir, safe)
         if not os.path.realpath(final).startswith(root + os.sep):
