@@ -393,10 +393,44 @@ def check_layers():
         "все скрипты 755" if not bad_modes
         else "644 у скриптов: " + ", ".join(bad_modes[:5]))
 
+    # 38-я: shell-гейты плагинов принимают имя инструмента "shell" (11.12).
+    # Проверка `=== "bash"` не срабатывала ни в одном плагине: V2 зовёт инструмент
+    # `shell`. Класс нашёлся при починке secrets-guard — живым событием, а не чтением.
+    bash_only = shell_gate_violations()
+    add(not bash_only, "shell-гейты плагинов знают имя 'shell'",
+        "все гейты принимают shell" if not bash_only
+        else "только 'bash': " + ", ".join(bash_only[:5]))
+
     # 34-я и 35-я: приборы обязаны КУСАТЬСЯ, а не только соглашаться (Spellmaster,
     # заявки №14/№16). Живой обход слоёв остаётся за 33-й — дубль не делаем.
     skills_check_bites()
     pilotcut_check_bites()
+
+
+def shell_gate_violations():
+    """Плагины, которые ищут инструмент только по имени "bash".
+
+    В V2 инструмент называется `shell` (факт, живое событие 11.12:
+    `{tool:"shell"}`). Проверки `=== "bash"` не срабатывали никогда — весь
+    shell-слой (exfil-guard, package-guard, tree-hygiene, main-protector,
+    secrets-guard) был декоративным. Правило: сравнение с "bash" обязано
+    принимать и "shell" (в той же строке).
+    """
+    import glob
+
+    plugins = os.path.join(HOME, ".config/opencode/plugins")
+    bad = []
+    for path in sorted(glob.glob(os.path.join(plugins, "*.ts"))):
+        try:
+            for no, line in enumerate(open(path, encoding="utf-8"), 1):
+                if not re.search(r'(?:===|!==)\s*["\']bash["\']', line):
+                    continue
+                if "shell" in line:
+                    continue
+                bad.append(f"{os.path.basename(path)}:{no}")
+        except OSError:
+            continue
+    return bad
 
 
 def goal_files(directory, aggregate=None):

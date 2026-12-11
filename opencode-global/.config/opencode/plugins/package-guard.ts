@@ -34,7 +34,9 @@ export default Plugin.define({
     await ctx.tool.hook("execute.before", async (event: { tool?: string; input?: unknown }) => {
       try {
         if (process.env.PACKAGE_OK === "1") return
-        if (String(event?.tool ?? "").toLowerCase() !== "bash") return
+        const tool = String(event?.tool ?? "").toLowerCase()
+        // V2: инструмент "shell"; "bash" — для совместимости.
+        if (tool !== "bash" && tool !== "shell") return
         const cmd = String((event?.input as { command?: unknown })?.command ?? "")
         if (!cmd || !INSTALL_RE.test(cmd)) return
         const res = await runScript(cmd)

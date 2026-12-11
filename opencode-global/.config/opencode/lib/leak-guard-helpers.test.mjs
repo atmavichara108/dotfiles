@@ -16,6 +16,7 @@ import assert from "node:assert/strict"
 import {
   existsSync,
   mkdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   utimesSync,
@@ -24,8 +25,12 @@ import {
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
+  appendUnlistedJournal,
+  collectEnvSecrets,
   collectKnownSecrets,
   createSecretsCollector,
+  detectUnlistedSecrets,
+  envAssignments,
   redactExact,
 } from "./leak-guard-helpers.js"
 
@@ -311,6 +316,148 @@ test("collector: invalidate() forces re-read regardless of interval", () => {
   collector.invalidate()
   const refreshed = collector.getSecrets()
   assert.ok(refreshed.includes("FAKE_AFTER_INVALIDATE_01"))
+})
+
+// --- 3. Новые источники (2026-12-11, требование владельца) ------------------
+
+function writeTextFixture(rel, text) {
+  const p = join(tmp(), rel)
+  mkdirSync(join(p, ".."), { recursive: true })
+  writeFileSync(p, text, "utf8")
+  return p
+}
+
+test("envrc: export NAME_KEY=value собирается, обычные переменные — нет", () => {
+  const p = writeTextFixture("rc/.zshrc", [
+    "# комментарий",
+    'export OPENCODE_TEST_KEY="FAKE_RC_SECRET_VALUE_1"',
+    "export PATH=/usr/bin:/bin",
+    "export NOT_A_SECRET_NAME=visible_value",
+    'export SHORT_KEY="abc"',
+  ].join("\n"))
+  const secrets = collectKnownSecrets({ sources: [{ kind: "envrc", path: p }] })
+  assert.ok(secrets.includes("FAKE_RC_SECRET_VALUE_1"))
+  assert.ok(!secrets.includes("visible_value"))
+  assert.ok(!secrets.includes("/usr/bin:/bin"))
+})
+
+test("dir: секреты из каталога .secrets (файл целиком и строки)", () => {
+  const dir = join(tmp(), "secretdir")
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "one.key"), "FAKE_SECRET_FROM_DIR_01", "utf8")
+  mkdirSync(join(dir, "sub"))
+  writeFileSync(join(dir, "sub", "two"), "line-a-SECRET-0001\nline-b-SECRET-0002", "utf8")
+  const secrets = collectKnownSecrets({ sources: [{ kind: "dir", path: dir, minLength: 8 }] })
+  assert.ok(secrets.includes("FAKE_SECRET_FROM_DIR_01"))
+  assert.ok(secrets.includes("line-a-SECRET-0001"))
+  assert.ok(secrets.includes("line-b-SECRET-0002"))
+})
+
+test("envrc: парсер не берёт ссылки на переменные", () => {
+  const values = envAssignments('export MY_KEY="$OTHER_VALUE"\nexport HIS_KEY=plain_secret_value')
+  assert.deepEqual(values, ["plain_secret_value"])
+})
+
+test("env: секреты окружения по имени (и только они)", () => {
+  return withEnv({ INV_TEST_TOKEN: "FAKE_ENV_TOKEN_123456", INV_TEST_PLAIN: "not_a_secret_value" }, () => {
+    const found = collectEnvSecrets(8)
+    assert.ok(found.includes("FAKE_ENV_TOKEN_123456"))
+    assert.ok(!found.includes("not_a_secret_value"))
+  })
+})
+
+// --- 4. Инвариант «секрет не попадает в контекст» --------------------------
+
+test("инвариант: 5 секретов из 5 разных источников вырезаются из любого инструмента", () => {
+  const s1 = "SECRET_FROM_AUTH_JSON_0001"
+  const s2 = "SECRET_FROM_SERVICE_PASSWORD_02"
+  const s3 = "SECRET_FROM_ZSH_KEY_0000003"
+  const s4 = "SECRET_FROM_SECRETS_DIR_0004"
+  const s5 = "SECRET_FROM_TG_ENV_0000005"
+
+  const auth = writeFixture("inv-auth.json", { api_key: s1 })
+  const svc = writeTextFixture("inv/service.json", JSON.stringify({ password: s2 }))
+  const rc = writeTextFixture("inv/rc", `export INV_TEST_TOKEN="${s3}"\n`)
+  const dir = join(tmp(), "inv-secrets")
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "f"), s4, "utf8")
+  const tg = writeTextFixture("inv/tg.env", `TG_BOT_TOKEN=${s5}\n`)
+
+  const secrets = collectKnownSecrets({
+    sources: [
+      { kind: "json", path: auth, field: "all-strings" },
+      { kind: "json", path: svc, field: "password" },
+      { kind: "envrc", path: rc },
+      { kind: "dir", path: dir, minLength: 8 },
+      { kind: "envrc", path: tg },
+    ],
+  })
+  for (const s of [s1, s2, s3, s4, s5]) assert.ok(secrets.includes(s), `не собран ${s}`)
+
+  // Имитация выводов разных инструментов: read, bash, grep, MCP, webfetch.
+  const outputs = [
+    `read: ${s1}\n${s2}`,
+    `bash: $ echo ${s3}`,
+    `grep: ${s4} matches`,
+    `mcp: {"token":"${s5}"}`,
+    `webfetch: page said ${s1} and ${s5}`,
+  ]
+  for (const text of outputs) {
+    const redacted = redactExact(text, secrets)
+    for (const s of [s1, s2, s3, s4, s5]) {
+      assert.ok(!redacted.includes(s), `секрет остался в выводе: ${text.slice(0, 20)}`)
+    }
+  }
+})
+
+test("инвариант: обычный текст не меняется (ложных срабатываний 0)", () => {
+  const secret = "SECRET_FROM_INVARIANT_0006"
+  const p = writeFixture("inv-plain.json", { password: secret })
+  const secrets = collectKnownSecrets({ paths: [p] })
+  const text = [
+    "Инженерный Центр: бенч 37/37 PASS, tools_sha_combined=d5c180fa0232",
+    "Модель step-5-preview, задача tools_mid_01, verdict PASS",
+    "путь /home/rudra/dotfiles/tools/bench/model_call.py",
+  ].join("\n")
+  assert.equal(redactExact(text, secrets), text)
+})
+
+// --- 5. Неучтённые секреты: журнал без значения ----------------------------
+
+test("detect: ключ с префиксом провайдера найден и описан без значения", () => {
+  const text = "получил sk-FAKE1234567890abcdefgh и всё" // secrets-scan:allow (фиктивный ключ для теста)
+  const found = detectUnlistedSecrets(text, [])
+  assert.equal(found.length, 1)
+  assert.equal(found[0].prefix, "sk-F")
+  assert.equal(found[0].length, 25)
+  assert.equal(found[0].sha8.length, 8)
+  assert.ok(!JSON.stringify(found).includes("FAKE1234567890"))
+})
+
+test("detect: известный секрет не считается неучтённым", () => {
+  const key = "sk-FAKEKNOWNKEY1234567890" // secrets-scan:allow (фиктивный ключ)
+  assert.deepEqual(detectUnlistedSecrets(`x ${key} y`, [key]), [])
+})
+
+test("detect: sha256/хеши и обычный текст не флагуются (ложных 0)", () => {
+  const text = [
+    "sha256 9f446cb7f5f4a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a",
+    "tools_sha_combined=d5c180fa0232",
+    "commit 41cae5e7060fc095ef3eee27c141d6f93d1e7a27",
+    "git status, PASS 37/37, модель nvidia/stepfun-ai/step-5-preview",
+  ].join("\n")
+  assert.deepEqual(detectUnlistedSecrets(text, []), [])
+})
+
+test("journal: строки пишутся в файл, значение не попадает", () => {
+  const file = join(tmp(), "journal/unlisted.jsonl")
+  const entries = detectUnlistedSecrets("ghp_FAKE0123456789ABCDEFGHIJ") // secrets-scan:allow
+  assert.equal(entries.length, 1)
+  const n = appendUnlistedJournal(file, entries)
+  assert.equal(n, 1)
+  const text = readFileSync(file, "utf8")
+  assert.ok(text.includes('"sha8"'))
+  assert.ok(!text.includes("FAKE0123456789"))
 })
 
 // --- runner ------------------------------------------------------------------
