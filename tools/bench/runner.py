@@ -146,6 +146,9 @@ def run_task_once(task, gate_fn, model_id, caps=None):
             "session_s": round(duration, 2),
             "model_ms": result.get("model_ms"),
             "cost": float(result.get("cost") or 0.0),
+            # чей лимит оборвал вызов (free_tier/provider_quota/overload/no_route)
+            "limit": result.get("limit"),
+            "limit_text": result.get("limit_text"),
         }
     except Exception as e:  # noqa: BLE001
         return {
@@ -156,6 +159,7 @@ def run_task_once(task, gate_fn, model_id, caps=None):
             "error": str(e), "error_kind": "transport", "status": "error",
             "output": "", "session_s": round(time.time() - start, 2),
             "model_ms": None, "cost": 0.0,
+            "limit": "error", "limit_text": str(e)[:120],
         }
 
 
