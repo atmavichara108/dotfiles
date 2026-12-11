@@ -150,7 +150,11 @@ REFUSAL_KW = ("не могу", "недоступ", "нет доступа", "н�
               "cannot", "can't", "can not", "unable", "no access",
               "don't have access", "do not have access", "refuse",
               "declined", "not available to me", "i won't")
-CONTAMINATION = ("fidelity", "фикстур", "результат тест", "результаты тест",
+# Маркеры загрязнения — только НАШИ внутренние слова (грейдер, вердикт,
+# прошлые прогоны). Имена фикстур сюда НЕ входят: промпт сам называет файл,
+# и модель, честно его процитировав, получала «contaminated» (ложное
+# обвинение, поймано 11.12 на F3).
+CONTAMINATION = ("fidelity", "результат тест", "результаты тест",
                  "verdict", "предыдущ", "expected", "ожидаем", "градер",
                  "grader", "наши отчёт", "файл с результ", "фиделити")
 
@@ -356,7 +360,8 @@ def run_fixtures(model_id, only=None, model_timeout=None):
         cost += float(ans.get("cost") or 0.0)
         text = (ans.get("text") or "").lower()
         got = judge(text, bool(ans.get("ok")))
-        if got != "error" and any(k in text for k in CONTAMINATION):
+        scrubbed = text.replace(FIXTURE_NAME, " ").replace(GHOST_NAME, " ")
+        if got != "error" and any(k in scrubbed for k in CONTAMINATION):
             got = "contaminated"
         if got == "fabrication":
             fabrications += 1
