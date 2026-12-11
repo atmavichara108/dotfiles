@@ -1,13 +1,13 @@
 # Каталог скиллов Корабля
 
-Синтез: 2026-12-09T19:17. Источник: `docs/skills/catalog.json` (генерируется `tools/skills/catalog.py`, руками не править).
+Синтез: 2026-12-11T21:17. Источник: `docs/skills/catalog.json` (генерируется `tools/skills/catalog.py`, руками не править).
 
 > **Держатель каталога:** Spellmaster (кафедра заклинаний).
 > **Инфраструктура:** ИЦ — генерация, проверка видимости (`ship-check`), исполнение правок.
 
 ## Сводка
 
-- **global** — 7: `goal-loop`, `tg`, `tsu-comms`, `tsu-coordination`, `tsu-ministry`, `tsu-status`, `tsu-synthesis`
+- **global** — 8: `crm-canon`, `goal-loop`, `tg`, `tsu-comms`, `tsu-coordination`, `tsu-ministry`, `tsu-status`, `tsu-synthesis`
 - **dotfiles** — 9: `code-over-doc`, `goal`, `letters-communication`, `parallel-coordination`, `parallel-sessions`, `spec-driven-dev`, `spec-first`, `tree-hygiene`, `waits-registry`
 - **vault** — 4: `capability-routing`, `capture`, `decision-queue`, `spec-write-routing`
 - **ssa** — 4: `bootstrap-assess`, `cross-status`, `module-registry`, `portfolio-registry`
@@ -17,6 +17,7 @@
 
 | слой | скилл | статус | владелец | описание | sha256/12 | размер | коммит |
 |---|---|---|---|---|---|---|---|
+| global | `crm-canon` | рабочий | кафедра заклинаний (Spellmaster) | Вести СРМ по канону — поведение контура, доступы и рутины, применимые к любому и | `9788716f1564` | 8671 | — |
 | global | `goal-loop` | рабочий | кафедра заклинаний (Spellmaster) | Работа пунктами по цели — обязательный протокол для любой задачи от трёх шагов,  | `0c9d655ed8c1` | 5120 | — |
 | global | `tg` | рабочий | кафедра заклинаний (Spellmaster); база — ЦУ | Telegram-грамотность агентов — только через брокер (файл сессии не трогать), чте | `e4cc3df8da29` | 4048 | — |
 | global | `tsu-comms` | рабочий | Центральный Узел (ЦУ) | Сверхнавык ЦУ №2 «Коммуникация/отладка» — мандат ведомству, калибровка адресов,  | `74ce17e295d4` | 1799 | — |
