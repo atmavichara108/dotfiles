@@ -42,7 +42,7 @@ SANDBOX_PERMISSION = (
     '"permission": {'
     '"bash": {"*": "deny"}, "edit": "deny", "read": "deny", "write": "deny", '
     '"webfetch": "deny", "list": "deny", "grep": "deny", "glob": "deny"'
-    '},'
+    '}'
 )
 
 
@@ -66,7 +66,9 @@ def _replace_permission(text: str):
             i += 1
         if depth != 0:
             return None
-        return text[:start] + SANDBOX_PERMISSION + text[i + 1:]
+        rest = text[i + 1:]
+        sep = "" if rest.lstrip().startswith((",", "}")) else ","
+        return text[:start] + SANDBOX_PERMISSION + sep + rest
     i = text.find("{")
     if i < 0:
         return None
@@ -109,6 +111,54 @@ def _sandbox_config():
     except OSError:
         return None
     return out
+
+
+BWRAP = "/usr/bin/bwrap"
+
+
+def _bwrap(cmd, home_dir):
+    """Обернуть команду в bubblewrap: ФС хоста модели не видна (ИНЦИДЕНТ 11.12).
+
+    Модель через инструменты прочитала /etc/hostname и наш аккаунт провайдера;
+    permission из конфига в --standalone не применялся (проверено: после deny
+    модель всё равно прочитала файл). Изоляция — на уровне ОС: /etc под tmpfs
+    (только resolv/hosts/passwd/ssl), /home под tmpfs, нужное — монтируется точечно.
+    """
+    if not os.path.exists(BWRAP):
+        return cmd, None
+    real_home = os.path.expanduser("~")
+    args = [
+        BWRAP, "--ro-bind", "/usr", "/usr",
+        "--ro-bind", "/lib", "/lib",
+    ]
+    for extra in ("/lib64", "/bin", "/sbin"):
+        if os.path.exists(extra):
+            args += ["--ro-bind", extra, extra]
+    args += [
+        "--tmpfs", "/etc",
+        "--ro-bind", "/etc/ssl", "/etc/ssl",
+        "--ro-bind", "/etc/passwd", "/etc/passwd",
+        "--ro-bind", "/etc/group", "/etc/group",
+        "--ro-bind", "/etc/nsswitch.conf", "/etc/nsswitch.conf",
+        "--proc", "/proc", "--dev", "/dev",
+        "--tmpfs", "/tmp",
+        "--tmpfs", real_home,
+    ]
+    for p in ("/etc/resolv.conf", "/etc/hosts", "/etc/localtime"):
+        if os.path.exists(p):
+            args += ["--ro-bind", p, p]
+    # точечно: бинарь, конфиг (ro), база и состояние (rw), песочница (rw)
+    for ro in (os.path.join(real_home, ".opencode"),
+               os.path.join(real_home, ".config", "opencode")):
+        if os.path.exists(ro):
+            args += ["--ro-bind", ro, ro]
+    for rw in (os.path.join(real_home, ".local", "share", "opencode"),
+               os.path.join(real_home, ".local", "state", "opencode"),
+               home_dir):
+        if os.path.exists(rw):
+            args += ["--bind", rw, rw]
+    args += ["--chdir", home_dir, "--setenv", "HOME", real_home]
+    return args + list(cmd), "bubblewrap"
 
 def _safe_env():
     """Окружение прогона: белый список, HOME в песочнице, инструменты запрещены."""
@@ -154,6 +204,7 @@ def call_model(model_id, prompt, attachments=None):
     # и задача с большим промптом падала Errno 7, записываясь как ошибка модели
     # (Ротатор 11.12, карта глюков п.30). Класс INC-28: инструмент говорит
     # «модель не смогла» там, где не смог аргумент.
+    cmd, sandbox_kind = _bwrap(cmd, _sandbox())
     try:
         r = subprocess.run(
             cmd,
