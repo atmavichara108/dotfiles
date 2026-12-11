@@ -1,0 +1,21 @@
+[Unit]
+Description=permapark-tg-guard — push-сторож группы PermaPark Event's project (TG: журнал меты-only + wake рабочей группы на чужие сообщения)
+# Граница: только чтение и журнал; отправок в группу в коде нет.
+# fail-open: событие остаётся в журнале, если wake не удался.
+After=network-online.target tg-broker.service opencode-serve.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/dotfiles/scripts/.local/bin/permapark-tg-guard.py
+# Адрес зова — только здесь (канон сторожей: умолчаний в коде нет).
+Environment="TG_WAKE_SESSION_TITLE=Рабочая группа PermaPark"
+Environment=TG_OWNER_USER=AllIsMaya
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
