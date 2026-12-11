@@ -14,6 +14,7 @@
 import { Plugin } from "@opencode/plugin"
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { createHash } from "node:crypto"
 
 const VAULT = process.env.ROTATOR_VAULT ?? `${process.env.HOME}/Projects/OpenCode-Vault`
 const ROUTING_DIR = join(VAULT, "control-plane", "routing")
@@ -320,6 +321,20 @@ export default Plugin.define({
       } catch { /* файл пропал — работаем на прошлых данных */ }
     }
     refresh()
+
+    // Boot-строка: какой именно код загружен. Дефект 11.12 (карта глюков п.26):
+    // файл плагина обновлён в 20:23, сервер стартовал в 20:20 — /reload подхватил
+    // старый код, и `partial`-модели ещё день оставались невидимыми, потому что
+    // отличить «старый код» от «нет кандидатов» было нельзя ничем, кроме чтения файла.
+    try {
+      const self = readFileSync(new URL(import.meta.url).pathname)
+      journal({
+        ts: Math.floor(Date.now() / 1000),
+        reason: "plugin_boot",
+        plugin_sha: createHash("sha1").update(self).digest("hex").slice(0, 10),
+        disabled: DISABLED,
+      })
+    } catch { /* нет файла — не повод падать */ }
 
     // sessionID → { role, index } для sticky/failover; персист в STATE_FILE
     const sessionState = loadState()
