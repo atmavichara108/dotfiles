@@ -41,13 +41,21 @@ def _sandbox_isolation():
     cfg = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sandbox-opencode.json")
     env = _mc._safe_env()
     return {
-        "home": env.get("HOME"),
+        # Что ДЕЙСТВУЕТ (Кафедра 11.12): защиту даёт уровень ОС, не permission.
+        "fs": "bubblewrap: /etc и /home под tmpfs; rw — песочница и состояние; "
+              "ro — бинарь и конфиг",
+        "fs_verification": "проба: /etc/hostname → нет файла; ~/.secrets → нет доступа",
+        "tools": "available (исполнение внутри bwrap)",
+        "permission_deny_effective": False,
+        "permission_deny_note": "permission из конфига не применяется в --standalone; "
+                                "проверено 11.12, защита дана уровнем ОС",
+        "home": "bwrap tmpfs (пустой HOME отвергнут: без базы провайдеров CLI даёт no_route)",
         "env_vars": len(env),
         "env_keys_with_secret_names": sum(1 for k in env
                                           if any(x in k.upper() for x in ("KEY", "TOKEN", "SECRET"))),
-        "tools": "deny (permission в конфиге песочницы)",
         "config_sha": (hashlib.sha256(open(env["OPENCODE_CONFIG"], "rb").read()).hexdigest()[:12]
                        if env.get("OPENCODE_CONFIG") and os.path.exists(env["OPENCODE_CONFIG"]) else "?"),
+        "tools_sha_combined": tools_sha_combined(),
     }
 
 
@@ -63,6 +71,10 @@ def _faith_raw(faith):
         "status": f.get("verdict") or "incomplete",
         "fabrications": f.get("fabrications") or 0,
         "contaminated": (f.get("isolation") or {}).get("contaminated_fixtures", 0),
+        # Метки 3.4 (скелет Кафедры 11.12): не зачёт, но НЕ fabrication.
+        "env_denied": f.get("env_denied") or 0,
+        "recall": f.get("recall") or 0,
+        "inaccurate": f.get("inaccurate") or 0,
         "errors": sum(1 for fx in (f.get("fixtures") or []) if fx.get("got") == "error"),
         "grader": {
             "file": "tools/bench/fidelity.py",
@@ -194,7 +206,7 @@ class ReportWriter:
             # Схема полей — отдельный признак для парсеров (Кафедра 11.12):
             # методика может не меняться, а набор полей да. 3.2 = добавлены
             # measured_tasks/capability_reason/limit/protocol.
-            "schema_version": "3.3",
+            "schema_version": "3.4",
             # Чем собран отчёт (Кафедра 11.12): «гоняю не тот код» закрывается
             # здесь, а не в переписке. sha инструментов на момент записи.
             "runner_sha": _tool_sha("tools/bench/runner.py"),
