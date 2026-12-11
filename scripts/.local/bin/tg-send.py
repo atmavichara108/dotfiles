@@ -178,7 +178,9 @@ def main(argv):
     env = tg_profile.load_env(ENV_FILE) if os.path.exists(ENV_FILE) else {}
     api_id = env.get("TG_API_ID", "")
     api_hash = env.get("TG_API_HASH", "")
-    group = env.get(_PROFILE["group_key"], "") or _PROFILE.get("group_default", "")
+    # group_key может отсутствовать: профиль с фиксированным чатом
+    # (chat_scope) объявляет его в group_default — ID не секрет.
+    group = env.get(_PROFILE["group_key"], "") or _PROFILE.get("group_default", "") or _PROFILE.get("group_default", "")
     proxy = tg_profile.parse_proxy(env.get("TG_PROXY", ""))
     if not api_id or not api_hash or not group:
         if not dry:

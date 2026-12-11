@@ -70,8 +70,7 @@ async def main():
     stray = [a for a in argv if a not in allowed]
     if stray:
         sys.exit(f"tg-read: неизвестные аргументы {stray} — отказ (см. --help)")
-    if address and topic is not None:
-        sys.exit("tg-read: --address и --topic вместе не имеют смысла — отказ")
+    # --address + --topic — законное сочетание: топик внутри указанной группы
     if address and not _PROFILE.get("chat_scope"):
         sys.exit(f"tg-read: профиль {_PROFILE['name']} не chat-scope — "
                  "чтение чужого чата по адресу запрещено")
@@ -85,12 +84,15 @@ async def main():
                      "(fail-closed, group-wide read отключён; см. --help)")
     # whitelist чтения профиля (dv: только свой кабинет) — отказ ДО сети
     read_scope = _PROFILE.get("read_topics")
-    if read_scope is not None and topic not in read_scope:
+    if read_scope is not None and not address and topic not in read_scope:
         tg_profile.journal_append({"action": "read-refused", "topic": topic,
                                    "reason": "outside-read-scope"})
         sys.exit(f"tg-read: профиль {_PROFILE['name']}: чтение только топиков "
                  f"{sorted(read_scope)} — отказ ДО сети (см. --help)")
     chat_scope = _PROFILE.get("chat_scope")
+    # Каталог состояния профиля может ещё не существовать (новый профиль):
+    # создаём заранее, иначе чтение падает на записи last_id (дефект 11.12).
+    os.makedirs(STATE_DIR, exist_ok=True)
     last_file = (os.path.join(STATE_DIR, "last_id_chat") if topic is None
                  else os.path.join(STATE_DIR, f"last_id_{topic}"))
     if address and "--since-id" not in argv:
@@ -102,7 +104,9 @@ async def main():
     env = tg_profile.load_env(ENV_FILE)
     api_id = env.get("TG_API_ID", "")
     api_hash = env.get("TG_API_HASH", "")
-    group = env.get(_PROFILE["group_key"], "")
+    # group_key может отсутствовать: профиль с фиксированным чатом
+    # (chat_scope) объявляет его в group_default — ID не секрет.
+    group = env.get(_PROFILE["group_key"], "") or _PROFILE.get("group_default", "")
     proxy = tg_profile.parse_proxy(env.get("TG_PROXY", ""))
     if not api_id or not api_hash or not group:
         sys.exit(f"tg-read: заполни TG_API_ID/TG_API_HASH/{_PROFILE['group_key']} в " + ENV_FILE)
@@ -122,16 +126,19 @@ async def main():
         if address:
             save = False  # маркеров для произвольных адресов не ведём
         if topic is not None:
-            tp = tg_broker_client.call("topics", profile=_PROFILE["name"])
+            tp = tg_broker_client.call("topics", profile=_PROFILE["name"],
+                                       **({"target": address} if address else {}))
             if not tp.get("ok"):
                 sys.exit(f"tg-read: брокер: {tp.get('error')}")
             known = set(tp.get("topics") or [])
             if topic not in known:
                 sys.exit(f"tg-read: топика {topic} нет в группе "
                          f"(есть: {sorted(known)}) — отказ")
-        res = tg_broker_client.call("read", profile=_PROFILE["name"],
-                                    target=target, limit=limit,
-                                    min_id=since or 0)
+        call_kwargs = {"profile": _PROFILE["name"], "target": target,
+                       "limit": limit, "min_id": since or 0}
+        if topic is not None:
+            call_kwargs["topic"] = topic
+        res = tg_broker_client.call("read", **call_kwargs)
         if not res.get("ok"):
             sys.exit(f"tg-read: брокер: {res.get('error')}")
         out = []

@@ -113,6 +113,23 @@ PROFILES = {
         "group_default": "-1004434040445",
         "journal": "journal.jsonl",
     },
+    "permapark": {
+        "name": "permapark",
+        # Проект PermaPark Event's (мандат ЦУ 11.12): та же Maya-сессия и те же
+        # ключи, что у portal — профиль задаёт только чат и политику.
+        "env_file": "~/.config/portal-tg/tg.env",
+        "session": "~/.local/state/tg-auth/account.session",
+        "state_dir": "~/.local/state/permapark-tg",
+        "group_key": "PERMAPARK_GROUP_ID",
+        # Чат группы «PermaPark Event's project»; send только сюда, никаких
+        # «по умолчанию в другой чат». Топики на чтение/запись — любые из этого
+        # чата (шесть топиков по D-016 создаются отдельно).
+        "chat_scope": True,
+        "allowed_topics": None,
+        "read_topics": None,
+        "group_default": "-1005784465098",
+        "journal": "journal.jsonl",
+    },
     "hr": {
         "name": "hr",
         # Платформа recruiting-hr: множество целевых адресов (чаты резюме,
