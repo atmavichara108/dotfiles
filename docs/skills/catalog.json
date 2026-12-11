@@ -1,6 +1,20 @@
 {
-  "generated": "2026-12-09T19:17",
+  "generated": "2026-12-11T21:11",
   "skills": [
+    {
+      "layer": "global",
+      "name": "crm-canon",
+      "dir": "crm-canon",
+      "path": "~/.config/opencode/skills/crm-canon/SKILL.md",
+      "size": 8456,
+      "sha256_12": "c5dc57f86833",
+      "description": "Вести СРМ по канону — поведение контура, доступы и рутины, применимые к любому инстансу; цифры и адреса живут в справочнике, не здесь.",
+      "scope": "общий слой: все агенты, любой проект",
+      "last_commit": "—",
+      "status": "не объявлено",
+      "owner": "не объявлено",
+      "assigned": []
+    },
     {
       "layer": "global",
       "name": "goal-loop",
@@ -353,7 +367,7 @@
     }
   ],
   "layers": {
-    "global": 7,
+    "global": 8,
     "dotfiles": 9,
     "vault": 4,
     "ssa": 4,
