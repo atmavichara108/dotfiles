@@ -208,7 +208,9 @@ def handle_row(row: dict, probe: bool = False) -> dict:
     out = bool(row.get("out"))
     sender = str(row.get("from") or "").strip()
     # будим только по реальному сообщению: есть id, есть автор, автор — не владелец
-    if not out and isinstance(row.get("id"), int) and sender and sender != OWNER:
+    is_probe = bool(probe) or sender == "probe"
+    # пробу не будим: это наша диагностика, а не событие группы
+    if not out and not is_probe and isinstance(row.get("id"), int) and sender and sender != OWNER:
         status, err = wake(row)
         entry["wake"] = status
         if err:

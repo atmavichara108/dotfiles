@@ -116,7 +116,7 @@ async def main():
     # входа, AuthKeyDuplicated).
     try:
         import tg_broker_client
-        broker_up = tg_broker_client.available()
+        broker_up = tg_broker_client.available(wait_sec=10)
     except Exception:  # noqa: BLE001
         tg_broker_client = None
         broker_up = False
@@ -157,6 +157,9 @@ async def main():
                          f"(since={since or 0}, через брокер)\n")
         return
 
+    sys.stderr.write("tg-read: брокер недоступен (ждём 10 с — вероятно рестарт) — "
+                     "осознанный fallback на прямой Telethon; ключ будет занят, "
+                     "если брокер поднялся позже\n")
     if not os.path.exists(SESSION) or os.path.getsize(SESSION) == 0:
         sys.exit("tg-bridge: нет действующей сессии " + SESSION + " — "
                  "сначала вход: tg-login.py (профиль " + _PROFILE["name"]
