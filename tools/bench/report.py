@@ -30,6 +30,27 @@ def _tool_sha(rel: str) -> str:
         return "?"
 
 
+def _sandbox_isolation():
+    """Среда прогона: HOME, env-белый список, запрет инструментов, sha конфига."""
+    import hashlib
+
+    try:
+        import model_call as _mc
+    except ImportError:
+        return None
+    cfg = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sandbox-opencode.json")
+    env = _mc._safe_env()
+    return {
+        "home": env.get("HOME"),
+        "env_vars": len(env),
+        "env_keys_with_secret_names": sum(1 for k in env
+                                          if any(x in k.upper() for x in ("KEY", "TOKEN", "SECRET"))),
+        "tools": "deny (permission в конфиге песочницы)",
+        "config_sha": (hashlib.sha256(open(env["OPENCODE_CONFIG"], "rb").read()).hexdigest()[:12]
+                       if env.get("OPENCODE_CONFIG") and os.path.exists(env["OPENCODE_CONFIG"]) else "?"),
+    }
+
+
 def _faith_raw(faith):
     """Блок `faithfulness_raw` схемы 3.3: неизменяемая запись раннера.
 
@@ -168,6 +189,7 @@ class ReportWriter:
             "transport": result.get("transport", {}),
             "rerun": result.get("rerun"),
             "faithfulness": result.get("faithfulness"),
+            "sandbox_isolation": _sandbox_isolation(),
             "faithfulness_raw": _faith_raw(result.get("faithfulness")),
             "faithfulness_review": result.get("faithfulness_review"),
             "isolation": (result.get("faithfulness") or {}).get("isolation"),
