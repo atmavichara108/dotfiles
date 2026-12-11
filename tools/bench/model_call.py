@@ -37,6 +37,64 @@ ENV_ALLOW = (
 )
 
 
+
+SANDBOX_PERMISSION = (
+    '"permission": {'
+    '"bash": {"*": "deny"}, "edit": "deny", "read": "deny", "write": "deny", '
+    '"webfetch": "deny", "list": "deny", "grep": "deny", "glob": "deny"'
+    '},'
+)
+
+
+
+def _replace_permission(text: str):
+    """Заменить блок permission строгим (баланс скобок), либо вставить при его отсутствии."""
+    key = '"permission"'
+    start = text.find(key)
+    if start >= 0:
+        brace = text.find("{", start)
+        if brace < 0:
+            return None
+        depth, i = 0, brace
+        while i < len(text):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        if depth != 0:
+            return None
+        return text[:start] + SANDBOX_PERMISSION + text[i + 1:]
+    i = text.find("{")
+    if i < 0:
+        return None
+    return text[:i + 1] + "\n  " + SANDBOX_PERMISSION + text[i + 1:]
+
+def _sandbox_config():
+    """Копия основного конфига + запрет инструментов (инцидент 11.12).
+
+    Конфиг песочницы НЕ заменяет основной: в нём нет провайдеров, и прогон падал
+    `no_route` (проверено 11.12). Поэтому берём основной конфиг и вставляем
+    permission; комментарии JSONC при этом не трогаем — вставка текстом.
+    """
+    base = os.environ.get("OPENCODE_CONFIG") or os.path.expanduser("~/.config/opencode/opencode.jsonc")
+    try:
+        text = open(base, encoding="utf-8").read()
+    except OSError:
+        return None
+    patched = _replace_permission(text)
+    if patched is None:
+        return None
+    out = os.path.join(_sandbox(), "opencode-sandbox.json")
+    try:
+        with open(out, "w", encoding="utf-8") as fh:
+            fh.write(patched)
+    except OSError:
+        return None
+    return out
+
 def _safe_env():
     """Окружение прогона: белый список, HOME в песочнице, инструменты запрещены."""
     home = _sandbox()
@@ -44,8 +102,8 @@ def _safe_env():
     env["HOME"] = home
     env["ROTATOR_DISABLED"] = "1"
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
-    cfg = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sandbox-opencode.json")
-    if os.path.exists(cfg):
+    cfg = _sandbox_config()
+    if cfg:
         env["OPENCODE_CONFIG"] = cfg
     return env
 
