@@ -217,3 +217,62 @@ Intel HD 630 **без загруженного i915**; Vulkan-загрузчик
    «Аудиовход», «Начать трансляцию». Проверка — `https://inspector.twitch.tv`.
 2. Если нужен именно браузер: лечить GPU-путь Chromium (GBM/WebGPU) — отдельная
    задача по графике, не по Twitch.
+
+---
+
+## Решение 2026-12-11: эфир через OBS + Intel Quick Sync (работает)
+
+Браузерная студия Twitch (БЕТА) так и не инициирует публикацию на этой машине
+(см. выше). Рабочий путь — OBS, настроен программно, без ручных переключений.
+
+### Итоговая конфигурация профиля OBS (`basic.ini`)
+
+```
+Mode=Advanced
+Encoder=ffmpeg_vaapi_tex        # Intel Quick Sync через VAAPI
+VideoBitrate=6000
+OutputCX=1920 / OutputCY=1080    # было 1280x720
+ScaleType=lanczos               # было bicubic
+FPSInt=30
+EnableMultitrackVideo=false     # Twitch Enhanced Broadcasting ВЫКЛ
+```
+
+### Почему именно так
+
+- **NVENC невозможен**: Quadro M2200 (GM206, Maxwell) поддерживается только
+  legacy-веткой драйвера 580; новые NVENC/FFmpeg требуют драйвер 610+
+  (`Driver does not support the required nvenc API version. Required: 13.1
+  Found: 13.0`). Проверено и с `prime-run`, и без.
+- **QSV не поднимается**: `Error creating a MFX session: -9`.
+- **VAAPI на Intel работает**: `vainfo` → iHD 26.3.5, H.264 encode;
+  тест ffmpeg `h264_vaapi` проходит без ошибок. В OBS идёт через fallback
+  `ffmpeg_vaapi` (tex-путь не импортируется, на результат не влияет).
+- **Twitch Enhanced Broadcasting** (`EnableMultitrackVideo=true`) требовал
+  NVENC и выкидывал диалог «NVENC недоступен» — отключён.
+- **Звук**: лишний источник «Захват выходного потока аудио» с HDMI-выходом
+  удалён (музыка играет во встроенное аудио, источник захватывал тишину);
+  остаётся штатный Desktop Audio (`device_id=default` → встроенное аудио).
+
+### Evidence (живой прогон)
+
+```
+запись OBS 12 с:  h264 1920x1080, 30 fps, 6.0 Мбит/с, AAC 160
+volumedetect:     mean -22.3 dB, max -7.1 dB  (музыка в потоке; совпадает
+                  с системным монитором: mean -25.1, max -7.3)
+эфир Twitch:      type=live, createdAt 2026-12-11T11:31:37Z
+                  game=Software and Game Development
+```
+
+Владелец подтвердил: «качество и звук норм».
+
+### Откат
+
+Бэкапы: `profiles/Безымянный/basic.ini.bak2`,
+`scenes/Безымянный.json.bak2` (до правок 11.12) и
+`basic.ini.bak-20261210-1844` (исходный 720p/x264).
+
+### Status
+
+`resolved (workaround)` — эфир работает через OBS. Причина отказа браузерной
+беты (GPU/WebGPU-путь) остаётся недоказанной со стороны Twitch; при
+необходимости вернуться к ней — отдельная задача по графике.
