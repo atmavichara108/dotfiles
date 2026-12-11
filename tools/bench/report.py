@@ -223,8 +223,22 @@ class ReportWriter:
             files = sorted(d.glob("20*.json"))
             if not files:
                 continue
-            with open(files[-1], encoding="utf-8") as fh:
-                rows.append(json.load(fh))
+            # Новейший отчёт ≠ самый полный: перепрогон одной задачи (--task)
+            # пишет файл с 1 задачей, и «новейший побеждает» публиковал kimi и
+            # step-5 как strict True 100% (Кафедра 11.12). Берём отчёт с
+            # максимальным applicable_tasks, при равенстве — новейший.
+            best, best_n = None, -1
+            for fp in files:  # не `path`: аргумент функции перекрывался им же
+                try:
+                    with open(fp, encoding="utf-8") as fh:
+                        doc = json.load(fh)
+                except (OSError, json.JSONDecodeError):
+                    continue
+                n = int(doc.get("applicable_tasks") or 0)
+                if n >= best_n:
+                    best, best_n = doc, n
+            if best is not None:
+                rows.append(best)
         return self.write_matrix(rows, path, source_dir=source_dir)
 
     def write_matrix(self, rows, path="matrix.md", source_dir=None):
