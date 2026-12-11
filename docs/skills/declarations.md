@@ -23,6 +23,10 @@ goal-loop:
   status: рабочий
   owner: кафедра заклинаний (Spellmaster)
   assigned: []
+crm-canon:
+  status: рабочий
+  owner: кафедра заклинаний (Spellmaster)
+  assigned: []
 tsu-comms:
   status: рабочий
   owner: Центральный Узел (ЦУ)

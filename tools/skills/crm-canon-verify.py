@@ -81,9 +81,21 @@ def main() -> int:
     # G1 — секреты в каталоге скилла
     hits = []
     root = os.path.dirname(a.skill)
+    # Границы обхода (замечание УАС З3): только текстовые артефакты скилла и
+    # файлы до 1 МБ. Иначе положенный рядом дамп/лог заставит гейт висеть вместо
+    # приговора — «проверка без границ» дороже отсутствия проверки.
+    SKIP_EXT = {".png", ".jpg", ".jpeg", ".gif", ".zip", ".gz", ".tar", ".pdf"}
+    MAX_BYTES = 1_000_000
     for dirpath, _dirs, files in os.walk(root):
         for name in files:
             p = os.path.join(dirpath, name)
+            if os.path.splitext(name)[1].lower() in SKIP_EXT:
+                continue
+            try:
+                if os.path.getsize(p) > MAX_BYTES:
+                    continue
+            except OSError:
+                continue
             try:
                 body = open(p, encoding="utf-8").read()
             except (OSError, UnicodeDecodeError):
