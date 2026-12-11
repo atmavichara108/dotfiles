@@ -20,7 +20,8 @@ def run(task, model_id, caps=None):
     prompt = (question + "\nОтветь СТРОГО ответом, без пояснений и без markdown.")
     res = model_call.call_model(model_id, prompt)
     base = {"cost": res.get("cost", 0.1), "model_ms": res.get("model_ms"),
-            "startup_ms": res.get("startup_ms"), "duration": res.get("duration")}
+            "startup_ms": res.get("startup_ms"), "duration": res.get("duration"),
+            "limit": res.get("limit"), "limit_text": res.get("limit_text")}
     if not res["ok"]:
         return {**base, "ok": False, "score": 0.0, "error": res["error"],
                 "error_kind": res.get("error_kind") or "transport", "output": ""}
