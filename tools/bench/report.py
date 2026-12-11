@@ -242,11 +242,27 @@ class ReportWriter:
         return self.write_matrix(rows, path, source_dir=source_dir)
 
     def write_matrix(self, rows, path="matrix.md", source_dir=None):
+        # Матрица обязана говорить, ЧЕМ собрана (Ротатор 11.12, п.32): двое суток
+        # ушло на «лог пуст», а причина была в версии раннера.
+        import hashlib
+
+        def _sha12(rel: str) -> str:
+            f = Path(__file__).resolve().parents[2] / rel
+            try:
+                return hashlib.sha256(f.read_bytes()).hexdigest()[:12]
+            except OSError:
+                return "?"
+        from collections import Counter
+        schemas = Counter(str(r.get("schema_version") or "нет") for r in rows)
+        schema_txt = ", ".join(f"{k}:{v}" for k, v in sorted(schemas.items()))
         lines = [
             "# Матрица бенчей v0.3",
             "",
             f"<!-- АВТОГЕНЕРАЦИЯ: tools/bench/runner.py matrix; источник отчётов: "
             f"{str(Path(source_dir).expanduser()) if source_dir else self.results_dir} -->",
+            f"<!-- runner_sha={_sha12('tools/bench/runner.py')} "
+            f"report_sha={_sha12('tools/bench/report.py')} "
+            f"schema_version={schema_txt} строк={len(rows)} -->",
             "",
             "| модель | квота | задач | способность | измерено | канал (потери/попытки) | strict | PASS | partial | faithfulness | F4 | cost |",
             "|---|---|---|---|---|---|---|---|---|---|---|---|",
