@@ -45,35 +45,92 @@ REGISTRY_SNAPSHOT="${SHIP_MAIL_REGISTRY_SNAPSHOT:-$MAIL_HOME/peer-registry.snaps
 VAULT="${SHIP_MAIL_VAULT:-$HOME/Projects/OpenCode-Vault}"
 
 refresh_registry_snapshot() {
-  # КАНОН (мандат IC 08.11): источник снапшота — зафиксированная версия реестра
-  # из git (main), а не живое дерево рабочей ветки: рабочее дерево живёт под
-  # чужими ветками, и реестр там бывает устаревшим/отсутствующим (INC-18).
-  # Порядок: main → origin/main → последний коммит, трогавший файл → живой файл.
+  # КАНОН (мандат ЦУ 11.12): реестр читается из ОПУБЛИКОВАННОЙ базы, а выбор —
+  # по времени коммита, трогавшего файл, а не по имени ветки. Локальная `main`
+  # отставала на 28 коммитов, и почта читала устаревший реестр молча — отказ
+  # выглядел как «адреса нет».
+  local stamp="$MAIL_HOME/registry-fetch.stamp" offline=0 now
+  local path="04-Memory/peer-registry.md"
+  now="$(date +%s)"
+  mkdir -p "$MAIL_HOME" 2>/dev/null || true   # нужен и для worktree-ветки
+
   if [[ -d "$VAULT/.git" ]]; then
-    local ref c
-    for ref in main origin/main HEAD; do
-      c="$(git -C "$VAULT" rev-parse --verify -q "$ref" 2>/dev/null || true)"
-      [[ -n "$c" ]] || continue
-      if git -C "$VAULT" show "$ref:04-Memory/peer-registry.md" \
-           > "$REGISTRY_SNAPSHOT".tmp 2>/dev/null; then
-        mv -f "$REGISTRY_SNAPSHOT".tmp "$REGISTRY_SNAPSHOT"
-        REGISTRY="$REGISTRY_SNAPSHOT"
-        return 0
+    # fetch origin main: не дольше 3 с, кэш 60 с (не тормозим каждую отправку)
+    local last=0
+    [[ -r "$stamp" ]] && last="$(cat "$stamp" 2>/dev/null || echo 0)"
+    if (( now - last >= 60 )); then
+      if timeout 3 git -C "$VAULT" fetch --quiet origin main 2>/dev/null; then
+        printf '%s\n' "$now" > "$stamp" 2>/dev/null || true
+      else
+        offline=1
+        printf '%s\n' "$now" > "$stamp" 2>/dev/null || true
       fi
+    fi
+
+    # Кандидаты: для каждого ref — коммит, последним трогавший файл, и его время.
+    local refs=(origin/main main HEAD) best_ref="" best_sha="" best_ts=0
+    local ref sha ts
+    for ref in "${refs[@]}"; do
+      git -C "$VAULT" rev-parse --verify -q "$ref" >/dev/null 2>&1 || continue
+      read -r sha ts < <(git -C "$VAULT" log -1 --format='%H %ct' "$ref" -- "$path" 2>/dev/null || true)
+      [[ -n "${sha:-}" && -n "${ts:-}" ]] || continue
+      if (( ts > best_ts )); then best_ts="$ts"; best_sha="$sha"; best_ref="$ref"; fi
     done
-    c="$(git -C "$VAULT" log --all --format=%H -1 -- 04-Memory/peer-registry.md 2>/dev/null || true)"
-    if [[ -n "$c" ]] && git -C "$VAULT" show "$c:04-Memory/peer-registry.md" > "$REGISTRY_SNAPSHOT".tmp 2>/dev/null; then
-      mv -f "$REGISTRY_SNAPSHOT".tmp "$REGISTRY_SNAPSHOT"
+    # Последний коммит по всем ref (если файл жил только в task-ветке)
+    if [[ -z "$best_sha" ]]; then
+      read -r sha ts < <(git -C "$VAULT" log --all -1 --format='%H %ct' -- "$path" 2>/dev/null || true)
+      [[ -n "${sha:-}" ]] && { best_sha="$sha"; best_ref="any-ref"; best_ts="${ts:-0}"; }
+    fi
+
+    if [[ -n "$best_sha" ]] && git -C "$VAULT" show "$best_sha:$path" > "$REGISTRY_SNAPSHOT".tmp 2>/dev/null; then
+      # Паспорт: откуда взят реестр — видно всегда
+      local taken; taken="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      { printf '<!-- registry: ref=%s commit=%s taken=%s offline=%s -->\n' \
+          "$best_ref" "$best_sha" "$taken" "$offline"
+        cat "$REGISTRY_SNAPSHOT".tmp; } > "$REGISTRY_SNAPSHOT".tmp2
+      mv -f "$REGISTRY_SNAPSHOT".tmp2 "$REGISTRY_SNAPSHOT"
+      rm -f "$REGISTRY_SNAPSHOT".tmp
       REGISTRY="$REGISTRY_SNAPSHOT"
+
+      # Расхождение — предупреждение, не тишина
+      if [[ "$best_ref" != "origin/main" ]] && git -C "$VAULT" rev-parse --verify -q origin/main >/dev/null 2>&1; then
+        local newer; newer="$(git -C "$VAULT" rev-list --count "$best_sha..origin/main" -- "$path" 2>/dev/null || echo 0)"
+        if [[ "${newer:-0}" != "0" ]]; then
+          echo "ship-mail: реестр: fallback на $best_ref, origin/main свежее на $newer коммит(ов)" >&2
+        fi
+      fi
+      # Незакоммиченная правка в дереве в снапшот не попадает — сказать об этом
+      if ! git -C "$VAULT" diff --quiet -- "$path" 2>/dev/null \
+         || ! git -C "$VAULT" diff --cached --quiet -- "$path" 2>/dev/null; then
+        echo "ship-mail: реестр в дереве изменён (незакоммичен), в снапшот не попал; источник — $best_ref" >&2
+      fi
       return 0
     fi
   fi
-  # Последнее средство: живой файл рабочего дерева (без git-канона).
+
+  # Последнее средство: живой файл рабочего дерева (без git-канона)
   if [[ -r "$REGISTRY" ]]; then
-    cp -f "$REGISTRY" "$REGISTRY_SNAPSHOT" 2>/dev/null || true
+    { printf '<!-- registry: ref=worktree taken=%s offline=%s -->\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${offline:-1}"
+      cat "$REGISTRY"; } > "$REGISTRY_SNAPSHOT".tmp 2>/dev/null || true
+    if [[ -s "$REGISTRY_SNAPSHOT.tmp" ]]; then
+      mv -f "$REGISTRY_SNAPSHOT".tmp "$REGISTRY_SNAPSHOT"
+      REGISTRY="$REGISTRY_SNAPSHOT"
+    fi
     return 0
   fi
   return 1
+}
+
+
+registry_show() {
+  # Диагностика источника реестра: паспорт снапшота + путь. Только чтение.
+  if ! refresh_registry_snapshot; then
+    echo "registry: недоступен (нет git и нет файла: $REGISTRY)" >&2
+    return 1
+  fi
+  head -1 "$REGISTRY"
+  echo "path=$REGISTRY"
 }
 
 fail() {
@@ -431,6 +488,7 @@ cmd_verify() {
 main() {
   case "${1:-}" in
     self-check) shift; transport_guard; echo "TRANSPORT-OK send" ;;
+    registry) shift; registry_show ;;
     send) shift; cmd_send "$@" ;;
     verify) shift; [[ -n "${1:-}" && -n "${2:-}" ]] || fail "verify: recipient session id and id|substring required" 1; cmd_verify "$1" "$2" ;;
     inbox) shift; [[ -n "${1:-}" ]] || fail "inbox: session id required" 1; cmd_inbox "$1" ;;
