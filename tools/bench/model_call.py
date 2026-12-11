@@ -72,6 +72,21 @@ def _replace_permission(text: str):
         return None
     return text[:i + 1] + "\n  " + SANDBOX_PERMISSION + text[i + 1:]
 
+
+def _link_auth(home: str) -> None:
+    """Симлинк реального auth.json в песочницу — только для CLI, не для модели."""
+    real = os.path.expanduser("~/.local/share/opencode/auth.json")
+    if not os.path.exists(real):
+        return
+    dst_dir = os.path.join(home, ".local", "share", "opencode")
+    dst = os.path.join(dst_dir, "auth.json")
+    try:
+        os.makedirs(dst_dir, mode=0o700, exist_ok=True)
+        if not os.path.lexists(dst):
+            os.symlink(real, dst)
+    except OSError:
+        pass
+
 def _sandbox_config():
     """Копия основного конфига + запрет инструментов (инцидент 11.12).
 
@@ -100,6 +115,10 @@ def _safe_env():
     home = _sandbox()
     env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
     env["HOME"] = home
+    # CLI берёт ключи из $HOME/.local/share/opencode/auth.json: с пустым HOME
+    # провайдеров нет → no_route (проверено 11.12). Даём CLI ссылку на реальный
+    # auth, а модели ключи всё равно недоступны — инструменты запрещены.
+    _link_auth(home)
     env["ROTATOR_DISABLED"] = "1"
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     cfg = _sandbox_config()
