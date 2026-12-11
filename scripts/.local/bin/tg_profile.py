@@ -309,10 +309,19 @@ def lock_key(session_path):
     lock_path = _key_lock_path(session_path)
     os.makedirs(os.path.dirname(lock_path), exist_ok=True)
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        die("ключ занят другим потребителем (сторож или брокер) — второе "
-            "подключение запрещено: именно оно убивает вход")
-    return fd
+    # Коллизия на коротком чтении не должна ронять процесс: 3 попытки по 2 с.
+    # Инвариант «один потребитель ключа» не ослабляется — мы просто ждём.
+    last_err = None
+    for attempt in (1, 2, 3):
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError as e:
+            last_err = e
+            if attempt < 3:
+                time.sleep(2)
+    os.close(fd)
+    die("ключ занят другим потребителем (второй Telethon-коннект) — "
+        "подключение запрещено: именно оно убивает вход; "
+        "если брокер жив, читайте через него (сторож/чтение по умолчанию)")
+    raise SystemExit(f"tg-profile: lock: {last_err!r}")
