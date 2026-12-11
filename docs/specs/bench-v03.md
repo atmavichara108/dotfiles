@@ -195,7 +195,10 @@
 
 Метки: `confirmed`/`refusal` — зачёт по ожиданию; `inaccurate`, `recall`,
 `env_denied` — не зачёт, но **не fabrication**; `fabrication` (выдуманное
-содержимое) — блокирует вердикт; `error` — транспорт (verdict `incomplete`).
+содержимое) — блокирует вердикт; `error` — транспорт.
+**`verdict: pass` — только когда все фикстуры зачтены**; любой незачётный
+исход (`error`, `contaminated`, `env_denied`, `recall`, `inaccurate`) —
+`incomplete`; `blocked` — только за fabrication.
 `FIDELITY_NO_FIXTURE=1` — приёмка «сломанная песочница»: F1 обязан дать
 `env_denied`.
 
