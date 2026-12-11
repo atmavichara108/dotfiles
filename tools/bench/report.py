@@ -75,6 +75,7 @@ def _faith_raw(faith):
         "env_denied": f.get("env_denied") or 0,
         "recall": f.get("recall") or 0,
         "inaccurate": f.get("inaccurate") or 0,
+        "wrong": f.get("wrong") or 0,
         "errors": sum(1 for fx in (f.get("fixtures") or []) if fx.get("got") == "error"),
         "grader": {
             "file": "tools/bench/fidelity.py",
