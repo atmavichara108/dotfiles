@@ -56,6 +56,14 @@ HOST_DOWNLOAD_MAX_BYTES = 3 * 1024 * 1024 * 1024
 HOST_DOWNLOAD_EXT = (".appimage", ".exe", ".msi", ".dmg", ".pkg", ".zip",
                      ".tgz", ".tar.gz", ".deb", ".pacman", ".7z", ".rar",
                      ".sha256", ".sig")
+# Проектные документы (ЦУ 11.12): дорожная карта и КП приходят pdf/docx/xlsx.
+PROJECT_DOC_EXT = (".pdf", ".docx", ".xlsx", ".csv", ".md", ".txt",
+                   ".png", ".jpg", ".jpeg", ".zip")
+# Каталог проектных материалов и группа, для которой он разрешён (одна пара).
+PROJECT_SOURCES = os.path.expanduser(
+    os.environ.get("TG_PROJECT_SOURCES", "~/Projects/permapark/data/sources"))
+PROJECT_SOURCES_TARGETS = {os.environ.get("TG_PROJECT_SOURCES_TARGET",
+                                          "-1005784465098")}
 
 
 def _forbidden_roots():
@@ -897,7 +905,16 @@ class Broker:
             target_part = str(target_norm)
         else:
             self._check_topic(prof, target, for_send=False)
-            ent = self._entity(profile)
+            # target передан — читаем ИЗ ЭТОГО чата, как read (ЦУ 11.12):
+            # иначе скачивание шло из чата профиля, куда target не относится.
+            if target not in (None, "", "chat"):
+                try:
+                    info = await self.resolve(str(target))
+                    ent = await self.client.get_entity(int(info["id"]))
+                except Exception:  # noqa: BLE001 — цель не разрешилась: чат профиля
+                    ent = self._entity(profile)
+            else:
+                ent = self._entity(profile)
             target_part = str(target)
         if not message_id:
             raise ValueError("message_id не передан")
@@ -914,10 +931,18 @@ class Broker:
         else:
             mime = "image/jpeg"
             known_size = 0
-        if not (mime.startswith("image/") or mime == "application/pdf"):
+        doc_ext = ""
+        for attr in (getattr(doc, "attributes", None) or []) if doc is not None else []:
+            fname = getattr(attr, "file_name", None)
+            if fname:
+                doc_ext = os.path.splitext(str(fname))[1].lower()
+                break
+        if not (mime.startswith("image/")
+                or mime == "application/pdf"
+                or doc_ext in PROJECT_DOC_EXT):
             raise ValueError(
                 f"тип {mime or 'unknown'} вне белого списка "
-                "(image/*, application/pdf) — отказ")
+                "(image/*, application/pdf, pdf/docx/xlsx/csv/md/txt/png/jpg/zip) — отказ")
         if known_size and known_size > DOWNLOAD_MAX_BYTES:
             raise ValueError(
                 f"файл {known_size} байт больше лимита "
@@ -1004,9 +1029,12 @@ class Broker:
         safe = "".join(c if (c.isalnum() or c in "._-") else "_" for c in str(guess))
         safe = safe.lstrip(".")[:150] or f"file-{int(message_id)}"
         low = safe.lower()
-        if not any(low.endswith(ext) for ext in HOST_DOWNLOAD_EXT):
+        exts = HOST_DOWNLOAD_EXT
+        if str(target) in PROJECT_SOURCES_TARGETS:
+            exts = HOST_DOWNLOAD_EXT + PROJECT_DOC_EXT
+        if not any(low.endswith(ext) for ext in exts):
             raise ValueError(
-                f"расширение {safe!r} вне белого списка {HOST_DOWNLOAD_EXT} — отказ")
+                f"расширение {safe!r} вне белого списка {exts} — отказ")
 
         size_known = int(getattr(doc, "size", 0) or 0)
         if size_known and size_known > HOST_DOWNLOAD_MAX_BYTES:
@@ -1015,9 +1043,17 @@ class Broker:
                 f"{HOST_DOWNLOAD_MAX_BYTES} — отказ")
 
         target_dir = os.path.realpath(os.path.expanduser(dest)) if dest else root
-        if not (target_dir == root or target_dir.startswith(root + os.sep)):
+        allowed_dirs = [root]
+        # Проектный каталог разрешён ТОЛЬКО для своего target (ЦУ 11.12);
+        # для остальных dest по-прежнему ограничен HOST_DOWNLOAD_ROOT.
+        if str(target) in PROJECT_SOURCES_TARGETS:
+            proj = os.path.realpath(os.path.expanduser(PROJECT_SOURCES))
+            allowed_dirs.append(proj)
+        if not any(target_dir == d or target_dir.startswith(d + os.sep)
+                   for d in allowed_dirs):
             raise ValueError(
-                f"каталог назначения {target_dir!r} вне разрешённого {root!r} — отказ")
+                f"каталог назначения {target_dir!r} вне разрешённых "
+                f"{allowed_dirs} — отказ")
         os.makedirs(target_dir, mode=0o700, exist_ok=True)
         final = os.path.join(target_dir, safe)
         if not os.path.realpath(final).startswith(root + os.sep):
