@@ -432,6 +432,21 @@ def main():
                              help="pool.owner-choice JSON или файл со списком моделей")
 
     args = parser.parse_args()
+    # Первая строка лога — чем запущено (Кафедра 11.12): рецидив «гонял не тот
+    # код» закрывается здесь, до любых прогонов и без чтения отчётов.
+    import hashlib as _h
+
+    from pathlib import Path as _P
+
+    def _s12(rel: str) -> str:
+        try:
+            return _h.sha256((_P(__file__).resolve().parents[2] / rel).read_bytes()).hexdigest()[:12]
+        except OSError:
+            return "?"
+
+    print(f"[bench] runner_sha={_s12('tools/bench/runner.py')} "
+          f"report_sha={_s12('tools/bench/report.py')} "
+          f"copy={_P(__file__).resolve().parents[2]}", flush=True)
     reporter = ReportWriter()
 
     if args.command == "run":
