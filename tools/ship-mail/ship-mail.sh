@@ -429,7 +429,11 @@ first_meaningful_line() {
   line="$(awk '
     BEGIN { infm = 0 }
     /^---[[:space:]]*$/ { infm = !infm; next }
-    { if (!infm && NF) { sub(/^[[:space:]]+/, ""); print substr($0, 1, 80); exit } }
+    {
+      if (infm || !NF) next
+      if (tolower($0) ~ /^(test|probe|control|type|from|to|title|ref|ts|id):[[:space:]]*/) next
+      sub(/^[[:space:]]+/, ""); print substr($0, 1, 80); exit
+    }
   ' "$1" 2>/dev/null)"
   if printf '%s' "$line" | rg -qi '(^|[^a-z0-9])sk-[a-z0-9]|akia[0-9a-z]{12,}|ghp_[a-z0-9]{20,}|[a-z0-9_]*_key=|eyj[a-z0-9_-]{10,}\.'; then
     echo "—"

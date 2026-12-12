@@ -18,5 +18,6 @@ check() {
 }
 check ack-normal.md "СДЕЛАНО"
 check ack-double-header.md "Тело письма после двух шапок."
+check ack-test-label.md "СДЕЛАНО"
 check ack-secret.md "—"
 exit "$fail"
