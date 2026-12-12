@@ -1157,6 +1157,37 @@ class Broker:
         return {"ok": True, "id": sent.id, "topic": None,
                 "target": target if prof.get("targeted") else None}
 
+    async def send_dm(self, profile, target, text, entities=None):
+        """Личное сообщение — только из белого списка профиля (dm_allow).
+
+        Заявка рабочей группы 12.12: ссылку с токеном нельзя класть в группу,
+        а брокер умел только топики. Гейт до сети: цель вне списка — отказ.
+        """
+        prof = self._prof(profile)
+        allow = {str(a).lower().lstrip("@") for a in (prof.get("dm_allow") or [])}
+        if not allow:
+            raise ValueError(f"профиль {prof['name']}: личные сообщения не разрешены")
+        who = str(target or "").strip().lstrip("@")
+        if not who:
+            raise ValueError("target обязателен (@username из белого списка)")
+        if who.lower() not in allow:
+            raise ValueError(
+                f"профиль {prof['name']}: личные сообщения только {sorted(allow)} — "
+                f"отказ без сети")
+        if not (text or "").strip():
+            raise ValueError("пустой текст — нечего отправлять")
+        try:
+            ent = await self.client.get_entity(who)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"не удалось разрешить адресата {who!r}: "
+                             f"{type(exc).__name__}: {exc}")
+        objs = _entities_from_dicts(entities)
+        sent = await self.client.send_message(ent, text, parse_mode=None,
+                                              formatting_entities=objs)
+        _sent_log(prof, who, "send_dm", "ok", getattr(sent, "id", None), "accepted")
+        self._inc_send_counter(prof)
+        return {"ok": True, "id": sent.id, "dm": True, "target": who}
+
     async def send_file(self, profile, target, path, caption=None):
         prof = self._prof(profile)
         if prof.get("targeted"):
@@ -1482,6 +1513,7 @@ class Broker:
                          "limit", "min_id"},
                 "send": {"op", "profile", "target", "chat", "address", "text",
                          "entities", "reply_to", "reply_inbound"},
+                "send_dm": {"op", "profile", "target", "text", "entities"},
                 "send_file": {"op", "profile", "target", "chat", "address",
                               "path", "caption"},
                 "chat_info": {"op", "profile", "target", "chat", "address"},
@@ -1538,6 +1570,9 @@ class Broker:
                                       req.get("entities"),
                                       req.get("reply_to"),
                                       req.get("reply_inbound"))
+            elif op == "send_dm":
+                res = await self.send_dm(profile, target, req.get("text", ""),
+                                         req.get("entities"))
             elif op == "send_file":
                 res = await self.send_file(profile, target,
                                            req.get("path", ""),
