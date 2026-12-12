@@ -13,6 +13,7 @@
 
 import { Plugin } from "@opencode/plugin"
 import { execFile } from "node:child_process"
+import { executableText } from "../lib/exfil-guard-helpers.js"
 
 // Детерминированное автописание гейта (приложение 1, требования СБ):
 // ЧТО/КУДА/РИСК — разбор команды, ЗАЧЕМ — дословно из цели. Секретный путь и
@@ -52,9 +53,13 @@ export default Plugin.define({
         // permission-контур (`curl*`, `wget*`, `ssh*`, ...). Гейт ловит
         // только вложенные/замаскированные случаи.
         if (NET_PREFIX_RE.test(cmd.trim())) return
-        if (NET_RE.test(cmd)) {
+        // Смотрим ИСПОЛНЯЕМЫЙ текст: тела heredoc-данных и аргументы echo/printf
+        // не считаются вызовом (дефект 12.12: правка гейтов через heredoc и письмо
+        // с примером пайпа блокировались). Heredoc интерпретатору остаётся кодом.
+        const code = executableText(cmd)
+        if (NET_RE.test(code)) {
           const goal = process.env.SESSION_GOAL ?? "цель не зафиксирована"
-          const desc = await describeCmd(cmd, goal)
+          const desc = await describeCmd(code, goal)
           throw new Error(
             "ExfilGuard: исходящая сетевая команда обнаружена не напрямую. " +
             "Разрешаю только через permission-контур (curl*/wget*/ssh*/scp*/rsync*) " +
