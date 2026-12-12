@@ -128,6 +128,10 @@ PROFILES = {
         "allowed_topics": None,
         "read_topics": None,
         "group_default": "-1005784465098",
+        # Личные сообщения: только эти адресаты (слово владельца 12.12:
+        # «@RaKhamidov можно писать ратибору в личку»). Список — в профиле, а не
+        # в env: username не секрет, а env общий с portal-профилем.
+        "dm_allow": ["RaKhamidov"],
         "journal": "journal.jsonl",
     },
     "hr": {
