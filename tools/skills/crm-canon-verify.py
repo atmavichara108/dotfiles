@@ -80,22 +80,34 @@ def secret_hits(root: str) -> list:
 
 # --- ссылки ----------------------------------------------------------------
 # Оба порядка: «справочник §N» и «§N справочника» (замечание УАС 11.12).
-REF = re.compile(r"(?:справочник\s*§\s*(\d+)|§\s*(\d+)\s+справочника)")
-HEADING = re.compile(r"^##\s+(\d+)\.", re.M)
+# Практичность G3: ссылка обязана НАЗВАТЬ раздел — иначе номер не доказывает адрес.
+REF = re.compile(r"(?:справочник\s*§\s*(\d+)|§\s*(\d+)\s+справочника)\s*«([^»]+)»")
+HEADING = re.compile(r"^##\s+(\d+)\.\s*(.+)$", re.M)
 
 
-def ref_numbers(text: str) -> set:
-    return {int(a or b) for a, b in REF.findall(text)}
-
-
-def ref_missing(text: str, handbook: str) -> list:
-    have = {int(n) for n in HEADING.findall(handbook)}
-    return sorted(n for n in ref_numbers(text) if n not in have)
+def ref_issues(text: str, handbook: str) -> list:
+    heads = {int(n): t.strip().lower() for n, t in HEADING.findall(handbook)}
+    issues = []
+    for a, b, title in REF.findall(text):
+        n = int(a or b)
+        if n not in heads:
+            issues.append(f"§{n}: раздела нет в справочнике")
+        elif title.strip().lower() not in heads[n]:
+            issues.append(f"§{n}: название «{title}» ≠ заголовку «{heads[n][:40]}»")
+    # ссылка без названия — тоже дефект: «справочник §4» не доказывает адрес
+    loose = re.findall(r"(?:справочник\s*§\s*(\d+)|§\s*(\d+)\s+справочника)(?!\s*«)", text)
+    for a, b in loose:
+        issues.append(f"§{a or b}: ссылка без названия раздела")
+    return issues
 
 
 # --- рутины ----------------------------------------------------------------
 ROUTINE = re.compile(r"^\*\*5\.\d+ .+?\*\*$", re.M)
 STEP_STATE = re.compile(r"(?i)проверка состояния")
+# Практичность G2: «проверка состояния» без измеряемого объекта — надпись.
+MEASURABLE = re.compile(r"(?i)счёт|срез|статус|журнал|время|хеш|sha|список|очередь|pass|fail")
+# И «сверка» без фальсифицируемого критерия — тоже надпись.
+CRITERION = re.compile(r"(?i)счёт|хеш|sha|равн|совпад|совпал|совпали|\b0\b|pass|fail|до и после|числ")
 STEP_ACTION = re.compile(r"(?i)действие")
 STEP_VERIFY = re.compile(r"(?i)сверка")
 
@@ -117,6 +129,14 @@ def routine_problems(text: str) -> list:
                                  ("сверка", STEP_VERIFY)) if not pat.search(block)]
         if miss:
             broken.append(f"{m.group(0)[:40]} — нет: {', '.join(miss)}")
+            continue
+        # Практичность: у проверки — измеряемое, у сверки — критерий.
+        state_part = block.split("Действие")[0] if "Действие" in block else block
+        verify_part = block.split("Сверка")[-1] if "Сверка" in block else ""
+        if not MEASURABLE.search(state_part):
+            broken.append(f"{m.group(0)[:40]} — проверка без измеряемого (счёт/срез/статус/хеш)")
+        if not CRITERION.search(verify_part):
+            broken.append(f"{m.group(0)[:40]} — сверка без критерия (число/равенство/0/PASS)")
     return broken
 
 
@@ -193,8 +213,8 @@ def selftest(verbose: bool = True) -> bool:
                 _rmtree(pos_root)
         # G2: рутина без шага обязана ломаться; полная — нет
         bad2 = routine_problems("**5.1 Проба**\n1. *Действие:* сделать.\n")
-        good2 = routine_problems("**5.1 Проба**\n1. *Проверка состояния:* снять.\n"
-                                 "2. *Действие:* сделать.\n3. *Сверка:* сравнить.\n")
+        good2 = routine_problems("**5.1 Проба**\n1. *Проверка состояния:* снять счёт и статус.\n"
+                                 "2. *Действие:* сделать.\n3. *Сверка:* счёт совпал.\n")
         ok2 = bool(bad2) and not good2
         rows.append(("проба G2", ok2,
                      f"ломается: {len(bad2)}, полная: {len(good2)}"))
@@ -213,10 +233,14 @@ def selftest(verbose: bool = True) -> bool:
                      f"ловится: {len(bad5)}, чистый: {len(good5)}"))
         ok = ok and ok5
         # G3: оба порядка ссылок
-        hb = "## 1. A\n## 9. B\n"
-        miss = ref_missing("справочник §99 плюс §9 справочника", hb)
-        g3_ok = miss == [99]
-        rows.append(("проба G3", g3_ok, f"не найдено: {miss}" if g3_ok else f"криво: {miss}"))
+        hb = "## 1. Архитектура контура\n## 9. Риски\n"
+        ok_ref = ref_issues("справочник §1 «Архитектура контура»", hb) == []
+        bad_num = ref_issues("справочник §99 «Чужое»", hb)
+        bad_title = ref_issues("справочник §1 «Не то название»", hb)
+        loose = ref_issues("справочник §1 без названия", hb)
+        g3_ok = ok_ref and bool(bad_num) and bool(bad_title) and bool(loose)
+        rows.append(("проба G3", g3_ok,
+                     f"верная ок, чужая цифра {len(bad_num)}, чужое имя {len(bad_title)}, без имени {len(loose)}"))
         ok = ok and g3_ok
     finally:
         _rmtree(root)
@@ -277,10 +301,10 @@ def main() -> int:
                     f"рутин {len(marks)}, все трёхшаговые" if ok2 else
                     (f"рутин {len(marks)}; " + "; ".join(broken[:4]) if marks else "рутин не найдено")))
 
-    missing = ref_missing(text, hb)
-    results.append(("G3 ссылки", not missing,
-                    f"ссылок {len(ref_numbers(text))}, все разрешаются" if not missing
-                    else f"нет разделов: {missing}"))
+    issues = ref_issues(text, hb)
+    results.append(("G3 ссылки", not issues,
+                    f"ссылок {len(REF.findall(text))}, все с названием и разрешаются" if not issues
+                    else "; ".join(issues[:4])))
 
     results.append(("G4 версия", pin_matches(text, hb_sha),
                     f"пин совпал: {hb_sha[:12]}…" if pin_matches(text, hb_sha)
