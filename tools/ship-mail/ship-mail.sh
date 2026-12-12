@@ -431,7 +431,13 @@ first_meaningful_line() {
     /^---[[:space:]]*$/ { infm = !infm; next }
     {
       if (infm || !NF) next
-      if (tolower($0) ~ /^(test|probe|control|type|from|to|title|ref|ts|id):[[:space:]]*/) next
+      low = tolower($0)
+      if (low ~ /^(test|probe|control):[ \t]*(true|false)[ \t]*$/) next
+      if (low ~ /^type:[ \t]*letter[ \t]*$/) next
+      if (low ~ /^(from|to):[ \t]*ses_[a-z0-9]+/) next
+      if (low ~ /^ts:[ \t]*"?[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/) next
+      if (low ~ /^id:[ \t]*"?[0-9a-f]+/) next
+      if (low ~ /^(ref|title):[ \t]*"/) next
       sub(/^[[:space:]]+/, ""); print substr($0, 1, 80); exit
     }
   ' "$1" 2>/dev/null)"
