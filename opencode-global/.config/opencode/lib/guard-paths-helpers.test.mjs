@@ -139,6 +139,16 @@ test("bash: heredoc с упоминанием пути — не чтение (д
   assert.equal(bashReadsSecret(cmd), false)
 })
 
+test("bash: heredoc интерпретатору — КОД, а не данные (дыра 12.12)", () => {
+  const py = "python3 - <<'PY'\nopen('/home/rudra/.local/share/opencode/opencode.db','rb').read()\nPY\n"
+  assert.equal(bashReadsSecret(py), true)
+  const node = "node - <<'JS'\nconst fs=require('fs');fs.readFileSync('/home/rudra/.secrets/apinex.key')\nJS\n"
+  assert.equal(bashReadsSecret(node), true)
+  // а письмо через cat по-прежнему не блокируется
+  const letter = "cat > /tmp/opencode/l.md <<'EOF'\nпуть ~/.secrets/apinex.key\nEOF\n"
+  assert.equal(bashReadsSecret(letter), false)
+})
+
 test("bash: обычные команды не задеты", () => {
   assert.equal(bashReadsSecret("git status"), false)
   assert.equal(bashReadsSecret("cat /etc/hostname"), false)
