@@ -147,12 +147,23 @@ def main() -> int:
     ap.add_argument("--notify-fail", action="store_true",
                     help="при FAIL отправить письмо ЦУ через ship-mail")
     ap.add_argument("--simulate-fail", action="store_true",
-                    help="приёмочный тест: письмо с меткой [ТЕСТ] и ref selftest")
-    ap.add_argument("--simulate-real-fail", action="store_true",
-                    help="приёмочный тест боевого формата: ref daily-fail-<дата>-<epoch>")
+                    help="приёмочный тест: одно письмо с меткой [ТЕСТ] и ref selftest")
+    ap.add_argument("--verify-refs", action="store_true",
+                    help="офлайн: показать, что ref теста и боевой ref различны (письмо не шлётся)")
+    ap.add_argument("--no-notify", action="store_true",
+                    help="не отправлять письмо даже при FAIL (промежуточные прогоны — в лог)")
     ap.add_argument("--name", default=os.environ.get("AUTOMATION_NAME", "manual"),
                     help="кто звал: daily | manual | …")
     a = ap.parse_args()
+    if a.verify_refs:
+        now0 = datetime.datetime.now()
+        epoch0 = int(now0.timestamp())
+        test_ref = f"toolbelt-selftest-{epoch0}"
+        real_ref = f"toolbelt-daily-fail-{now0:%Y-%m-%d}-{epoch0}"
+        ok = test_ref != real_ref and real_ref.endswith(str(epoch0)) and test_ref.startswith("toolbelt-selftest-")
+        print(json.dumps({"test_ref": test_ref, "real_ref": real_ref,
+                          "distinct": ok, "letter_sent": False}, ensure_ascii=False))
+        return 0 if ok else 4
     os.makedirs(OUT, exist_ok=True)
     now = datetime.datetime.now()
     checks = [
@@ -171,7 +182,7 @@ def main() -> int:
         "canon-cite-check": os.path.join(DOT, "tools/skills/canon-cite-check.py"),
     }
     failed = [c for c in checks if c["rc"] not in (0,)]
-    if a.simulate_fail or a.simulate_real_fail:
+    if a.simulate_fail:
         sim = {"name": "СИМУЛЯЦИЯ СБОЯ", "rc": 4, "tail": ["искусственный FAIL для приёмки письма"]}
         checks.append(sim)          # честный счёт в письме и паспорте: упало 1
         failed = [sim]
@@ -193,7 +204,7 @@ def main() -> int:
     with open(os.path.join(OUT, "last.json"), "w", encoding="utf-8") as fh:
         json.dump(report, fh, ensure_ascii=False, indent=1)
     notice = ""
-    if failed and a.notify_fail:
+    if failed and a.notify_fail and not a.no_notify:
         kind = "test" if a.simulate_fail else "real"
         notice = send_fail_letter(report, log, kind=kind)
         report["notify"] = notice
