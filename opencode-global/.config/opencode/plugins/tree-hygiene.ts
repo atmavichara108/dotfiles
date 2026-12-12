@@ -42,6 +42,45 @@ function sh(args: string[], cwd: string): Promise<string> {
   })
 }
 
+// --- разбор команды: данные ≠ команда -------------------------------------
+// Дефект 11.12 (ЦУ): COMMIT_RE сканировал сырую строку, включая тело heredoc и
+// кавычки, — команда записи файла с примером «git commit» в тексте отвергалась.
+// И гейт 3 брал ветку каталога СЕССИИ, а не каталога команды: коммит в main из
+// чужого worktree получал отказ по чужой заявке.
+function stripHeredocs(cmd: string): string {
+  return cmd.replace(/<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?[^\n]*\n[\s\S]*?^\s*\1\s*$/gm, " ")
+}
+
+function stripQuoted(cmd: string): string {
+  // содержимое кавычек — данные (сообщение коммита, echo-текст)
+  return cmd.replace(/'(?:[^'\\]|\\.)*'/g, "''").replace(/"(?:[^"\\]|\\.)*"/g, '""')
+}
+
+function executablePart(cmd: string): string {
+  return stripQuoted(stripHeredocs(cmd))
+}
+
+function expandHome(p: string): string {
+  if (p === "~") return process.env.HOME ?? p
+  if (p.startsWith("~/")) return join(process.env.HOME ?? "", p.slice(2))
+  return p
+}
+
+// Каталог, в котором реально выполнится команда: последний `cd <path>` или
+// каталог сессии. Только для чтения (никаких действий), fail-open.
+function commandDirectory(cmd: string, fallback: string): string {
+  const parts = stripHeredocs(cmd)
+  const re = /(?:^|[;&|]\s*|\bcd\s+)cd\s+([^\s;&|]+)/g
+  const cdRe = /(?:^|[;&|]\s*)cd\s+([^\s;&|]+)/g
+  let m: RegExpExecArray | null
+  let target = ""
+  while ((m = cdRe.exec(parts)) !== null) target = m[1]
+  if (!target) return fallback
+  target = target.replace(/^["']|["']$/g, "")
+  const abs = target.startsWith("/") || target.startsWith("~") ? expandHome(target) : join(fallback, target)
+  return abs
+}
+
 async function currentBranchName(directory: string): Promise<string | null> {
   try {
     const br = await sh(["symbolic-ref", "--short", "-q", "HEAD"], directory)
@@ -187,16 +226,19 @@ export default Plugin.define({
 
         const cmd = String((event.input as Record<string, unknown>)?.command ?? "")
         const sessionID = String((event as Record<string, unknown>)?.sessionID ?? "")
+        // Данные (heredoc, кавычки) в детект не входят; ветка — каталога команды.
+        const code = executablePart(cmd)
+        const workDir = commandDirectory(cmd, directory)
 
-        if (STASH_RE.test(cmd) && !/-m(\s|=)/.test(cmd) && !/--message/.test(cmd)) {
+        if (STASH_RE.test(code) && !/-m(\s|=)/.test(code) && !/--message/.test(code)) {
           throw new Error(
             "TreeHygiene: git stash push требует -m <сообщение> — безымянный stash невозможно разобрать при параллельной работе",
           )
         }
 
-        if (SWITCH_RE.test(cmd) && HAS_REF_RE.test(cmd)) {
+        if (SWITCH_RE.test(code) && HAS_REF_RE.test(code)) {
           // Замок проекта: ветку держит другая живая сессия — отказ ДО git.
-          const lock = await readProjectLock(directory)
+          const lock = await readProjectLock(workDir)
           if (lock && lock.session && lock.session !== "?" && lock.session !== sessionID) {
             throw new Error(
               `TreeHygiene: дерево проекта держит другая сессия (ветка '${lock.branch ?? "?"}', ` +
@@ -206,23 +248,23 @@ export default Plugin.define({
                 `Осознанный обход: TREE_HYGIENE=1.`,
             )
           }
-          if (await isDirty(directory)) {
+          if (await isDirty(workDir)) {
             throw new Error(
               "TreeHygiene: грязное дерево — закоммить свой сюжет в task-ветку или уложи в именованный stash ДО смены ветки (TREE_HYGIENE=1 для осознанного обхода)",
             )
           }
           // Чисто: фиксируем владение (реестр виден всем backend'ам и человеку).
-          const ref = (HAS_REF_RE.exec(cmd)?.[3] ?? "").trim()
-          if (ref) await claimOnSwitch(directory, ref, sessionID)
+          const ref = (HAS_REF_RE.exec(code)?.[3] ?? "").trim()
+          if (ref) await claimOnSwitch(workDir, ref, sessionID)
         }
 
         // Гейт 3: коммит в чужую живую ветку. main/master — за pre-commit.
-        if (COMMIT_RE.test(cmd) && !/CLAIM_OK=1/.test(cmd)) {
-          const br = await currentBranchName(directory)
+        if (COMMIT_RE.test(code) && !/CLAIM_OK=1/.test(code)) {
+          const br = await currentBranchName(workDir)
           if (br && br !== "main" && br !== "master") {
-            const claim = await branchOwner(directory, br)
+            const claim = await branchOwner(workDir, br)
             if (claim && claim.fresh && claim.owner !== sessionID) {
-              const mine = await myBranches(directory, sessionID)
+              const mine = await myBranches(workDir, sessionID)
               const hint = mine.length
                 ? `Твои ветки: ${mine.join(", ")}. Вернись: git switch ${mine[0]}.`
                 : "Своей заявки не вижу — создай ветку через /branch и работай в ней."
