@@ -94,17 +94,26 @@ export function pathsFromInput(input) {
 // Команда bash: ищем токены, похожие на путь секрета. Упоминание без чтения
 // (echo пути) разрешено — блокируем только читающие операции.
 const READ_VERBS_RE =
-  /(^|[;&|]|\bthen\b|\bdo\b)\s*(sudo\s+)?(cat|bat|less|more|head|tail|rg|grep|awk|sed|xxd|strings|cp|mv|ln|tar|zip|unzip|rsync|scp|python3?|perl|openssl|jq|yq|diff|find|ls|tree|stat|du|file|source|\.)\b/
+  /(^|[;&|]|\bthen\b|\bdo\b)\s*(sudo\s+)?(cat|bat|less|more|head|tail|rg|grep|awk|sed|xxd|strings|cp|mv|ln|tar|zip|unzip|rsync|scp|python3?|perl|node|ruby|php|lua|openssl|jq|yq|diff|find|ls|tree|stat|du|file|source|\.)\b/
 
 export function bashReadsSecret(command) {
   if (typeof command !== "string" || command.length === 0) return false
   // Тело heredoc — ДАННЫЕ, а не команда: письмо или отчёт может упоминать путь
   // секретов. Без вырезания гейт блокировал запись письма о самом гейте
   // (живой случай 11.12). Анализ идёт по самому сценарию, без тел heredoc.
+  //
+  // ИСКЛЮЧЕНИЕ (найдено владельцем 12.12): если heredoc скармливается
+  // интерпретатору (python/node/perl/ruby/php/lua), его тело — КОД, а не данные.
+  // Прошлая версия вырезала тело всегда, и `python3 - <<'PY' ... open("~/.local/
+  // share/opencode/opencode.db")` проходил мимо гейта. Дырка: гейт видел команду
+  // без того, что она на самом деле исполняет.
+  const INTERP_HEREDOC = /(^|[;&|]\s*)(sudo\s+)?(python[\d.]*|node|perl|ruby|php|lua)\b[^\n]*<<-?\s*['"]?[A-Za-z_][A-Za-z0-9_]*/
   let cmd = command
-  for (const marker of ["EOF", "PY", "TXT", "JSON", "MD", "SH"]) {
-    const re = new RegExp("<<-?\\s*'?" + marker + "'?[^\\n]*\\n[\\s\\S]*?^\\s*" + marker + "\\s*$", "gm")
-    cmd = cmd.replace(re, " ")
+  if (!INTERP_HEREDOC.test(command)) {
+    for (const marker of ["EOF", "PY", "TXT", "JSON", "MD", "SH"]) {
+      const re = new RegExp("<<-?\\s*'?" + marker + "'?[^\\n]*\\n[\\s\\S]*?^\\s*" + marker + "\\s*$", "gm")
+      cmd = cmd.replace(re, " ")
+    }
   }
   const tokens = cmd.split(/[\s;|&<>()"'=,]+/).filter(Boolean)
   const touches = tokens.some((t) => isSecretPath(t))
