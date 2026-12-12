@@ -38,6 +38,30 @@ SECRET_PAT = [
     re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}\b"),
 ]
 HEX40 = re.compile(r"\b[0-9a-f]{40,}\b")
+# ИНВЕРСИЯ (со-ревью УАС 12.12): чёрный список префиксов всегда отстаёт на одного
+# провайдера. Ловим сам признак секрета — длинный ASCII-токен высокой энтропии,
+# а законные контексты (git-хеш, sha256, дата, номера канонов) выносим в белый список.
+TOKEN = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
+PURE_HEX = re.compile(r"^[0-9a-f]+$")
+
+
+def shannon(s: str) -> float:
+    from collections import Counter
+    from math import log2
+    n = len(s)
+    return -sum((c / n) * log2(c / n) for c in Counter(s).values())
+
+
+def entropy_secret(line: str) -> bool:
+    for m in TOKEN.finditer(line):
+        tok = m.group(0)
+        if PURE_HEX.match(tok):
+            continue                      # принятая граница: голый hex не ловим
+        if tok.count("/") or tok.count("-") > 8:
+            continue                      # похоже на путь/slug, не ключ
+        if shannon(tok) >= 4.0:
+            return True
+    return False
 # Hex считается секретом ТОЛЬКО рядом со словом-ключевиком (вариант Б мандата ЦУ
 # 11.12). Голый 40/64-hex — это git-хеш или версия источника, а не ключ; ловить
 # их «на всякий случай» значит краснеть на норме.
@@ -73,7 +97,7 @@ def secret_hits(root: str) -> list:
                         hits.append(f"{os.path.relpath(p, root)}:{ln}")
                         break
                 else:
-                    if HEX40.search(line) and HEX_KEYWORD.search(line):
+                    if (HEX40.search(line) and HEX_KEYWORD.search(line)) or entropy_secret(line):
                         hits.append(f"{os.path.relpath(p, root)}:{ln}")
     return hits
 
@@ -211,6 +235,17 @@ def selftest(verbose: bool = True) -> bool:
                 ok = ok and clean
             finally:
                 _rmtree(pos_root)
+        # мета-проба B3: префикс, которого нет ни в одном списке, обязан ловиться
+        import secrets as _s
+        exotic = "ZZQ" + _s.token_hex(16)   # 32+ символа, высокой энтропии
+        p_ex = os.path.join(root, "neg-exotic.md")
+        with open(p_ex, "w", encoding="utf-8") as fh:
+            fh.write("---\nname: probe\n---\n\nTOKEN = \"" + exotic + "\"\n")
+        hits_ex = secret_hits(root)
+        ex_ok = any("neg-exotic" in h for h in hits_ex)
+        rows.append(("мета-проба неизвестного префикса", ex_ok,
+                     "кусается" if ex_ok else "НЕ КУСАЕТСЯ — список снова отстал"))
+        ok = ok and ex_ok
         # G2: рутина без шага обязана ломаться; полная — нет
         bad2 = routine_problems("**5.1 Проба**\n1. *Действие:* сделать.\n")
         good2 = routine_problems("**5.1 Проба**\n1. *Проверка состояния:* снять счёт и статус.\n"
@@ -248,7 +283,7 @@ def selftest(verbose: bool = True) -> bool:
         print("  САМОПРОВЕРКА (--selftest):")
         for name, passed, detail in rows:
             print(f"    {'OK  ' if passed else 'СБОЙ'} {name}: {detail}")
-        neg = sum(1 for n, *_ in rows if n.startswith("негатив"))
+        neg = sum(1 for n, *_ in rows if n.startswith("негатив") or n.startswith("мета-проба"))
         probe = sum(1 for n, *_ in rows if n.startswith("проба"))
         pos = len(rows) - neg - probe
         print(f"    итог: негативов {neg}, проб гейтов {probe} (негатив+позитив каждая), позитивов {pos}, "
