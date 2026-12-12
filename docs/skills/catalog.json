@@ -1,14 +1,14 @@
 {
-  "generated": "2026-12-12T14:52",
+  "generated": "2026-12-12T15:07",
   "skills": [
     {
       "layer": "global",
       "name": "crm-canon",
       "dir": "crm-canon",
       "path": "~/.config/opencode/skills/crm-canon/SKILL.md",
-      "size": 15449,
-      "size_bytes": 26468,
-      "sha256_12": "e772c38905a4",
+      "size": 16343,
+      "size_bytes": 28041,
+      "sha256_12": "ed26fcd6bbf7",
       "description": "Вести СРМ по канону — поведение контура, доступы и рутины, применимые к любому инстансу; цифры и адреса живут в справочнике, не здесь.",
       "scope": "общий слой: все агенты, любой проект",
       "last_commit": "—",
