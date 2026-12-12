@@ -107,6 +107,32 @@ INSTANCE = [
 ]
 
 
+def routine_problems(text: str) -> list:
+    marks = list(ROUTINE.finditer(text))
+    broken = []
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        block = text[m.start():end]
+        miss = [n for n, pat in (("проверка", STEP_STATE), ("действие", STEP_ACTION),
+                                 ("сверка", STEP_VERIFY)) if not pat.search(block)]
+        if miss:
+            broken.append(f"{m.group(0)[:40]} — нет: {', '.join(miss)}")
+    return broken
+
+
+def instance_hits(text: str) -> list:
+    hits = []
+    for pat in INSTANCE:
+        for m in pat.finditer(text):
+            hits.append(f"стр.{text[: m.start()].count(chr(10)) + 1}: {m.group(0)}")
+    return hits
+
+
+def pin_matches(text: str, hb_sha: str) -> bool:
+    m = re.search(r"^\s+sha256:\s*([0-9a-f]{64})\s*$", text[:2000], re.M)
+    return bool(m) and m.group(1) == hb_sha
+
+
 def sha256(path: str) -> str:
     with open(path, "rb") as fh:
         return hashlib.sha256(fh.read()).hexdigest()
@@ -165,11 +191,32 @@ def selftest(verbose: bool = True) -> bool:
                 ok = ok and clean
             finally:
                 _rmtree(pos_root)
+        # G2: рутина без шага обязана ломаться; полная — нет
+        bad2 = routine_problems("**5.1 Проба**\n1. *Действие:* сделать.\n")
+        good2 = routine_problems("**5.1 Проба**\n1. *Проверка состояния:* снять.\n"
+                                 "2. *Действие:* сделать.\n3. *Сверка:* сравнить.\n")
+        ok2 = bool(bad2) and not good2
+        rows.append(("проба G2", ok2,
+                     f"ломается: {len(bad2)}, полная: {len(good2)}"))
+        ok = ok and ok2
+        # G4: чужой пин обязан не совпасть, свой — совпасть
+        hb = "937e8219e4e254e7e916f4b660720dbfbfca90cc31b28b7c840abec28eb764d6"
+        ok4 = (not pin_matches("source:\n  sha256: " + "0" * 64 + "\n", hb)) and \
+              pin_matches("source:\n  sha256: " + hb + "\n", hb)
+        rows.append(("проба G4", ok4, "чужой не совпал, свой совпал" if ok4 else "криво"))
+        ok = ok and ok4
+        # G5: адрес инстанса обязан ловиться, чистый текст — молчать
+        bad5 = instance_hits("сервис на 127.0.0.1:8099 и том recruiting-crm")
+        good5 = instance_hits("адреса и порты — в справочнике, не здесь")
+        ok5 = bool(bad5) and not good5
+        rows.append(("проба G5", ok5,
+                     f"ловится: {len(bad5)}, чистый: {len(good5)}"))
+        ok = ok and ok5
         # G3: оба порядка ссылок
         hb = "## 1. A\n## 9. B\n"
         miss = ref_missing("справочник §99 плюс §9 справочника", hb)
         g3_ok = miss == [99]
-        rows.append(("G3 оба порядка", g3_ok, f"не найдено: {miss}" if g3_ok else f"криво: {miss}"))
+        rows.append(("проба G3", g3_ok, f"не найдено: {miss}" if g3_ok else f"криво: {miss}"))
         ok = ok and g3_ok
     finally:
         _rmtree(root)
@@ -178,8 +225,9 @@ def selftest(verbose: bool = True) -> bool:
         for name, passed, detail in rows:
             print(f"    {'OK  ' if passed else 'СБОЙ'} {name}: {detail}")
         neg = sum(1 for n, *_ in rows if n.startswith("негатив"))
-        pos = len(rows) - neg
-        print(f"    итог: негативов {neg}, позитивов {pos}, "
+        probe = sum(1 for n, *_ in rows if n.startswith("проба"))
+        pos = len(rows) - neg - probe
+        print(f"    итог: негативов {neg}, проб гейтов {probe} (негатив+позитив каждая), позитивов {pos}, "
               f"{'все кусаются/молчат' if ok else 'ЕСТЬ ПРОВАЛ'}")
     return ok
 
@@ -223,14 +271,7 @@ def main() -> int:
                     "значений нет" if not hits else "найдено: " + ", ".join(hits[:5])))
 
     marks = list(ROUTINE.finditer(text))
-    broken = []
-    for i, m in enumerate(marks):
-        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
-        block = text[m.start():end]
-        miss = [n for n, pat in (("проверка", STEP_STATE), ("действие", STEP_ACTION),
-                                 ("сверка", STEP_VERIFY)) if not pat.search(block)]
-        if miss:
-            broken.append(f"{m.group(0)[:40]} — нет: {', '.join(miss)}")
+    broken = routine_problems(text)
     ok2 = bool(marks) and not broken
     results.append(("G2 состояние→действие", ok2,
                     f"рутин {len(marks)}, все трёхшаговые" if ok2 else
@@ -241,16 +282,11 @@ def main() -> int:
                     f"ссылок {len(ref_numbers(text))}, все разрешаются" if not missing
                     else f"нет разделов: {missing}"))
 
-    m_pin = re.search(r"^\s+sha256:\s*([0-9a-f]{64})\s*$", text[:2000], re.M)
-    pin = m_pin.group(1) if m_pin else ""
-    results.append(("G4 версия", pin == hb_sha,
-                    f"пин совпал: {hb_sha[:12]}…" if pin == hb_sha
-                    else f"пин {pin[:12] or 'НЕТ'} ≠ факт {hb_sha[:12]}"))
+    results.append(("G4 версия", pin_matches(text, hb_sha),
+                    f"пин совпал: {hb_sha[:12]}…" if pin_matches(text, hb_sha)
+                    else f"пин {hb_sha[:0] or 'НЕ СОВПАЛ'} ≠ факт {hb_sha[:12]}"))
 
-    inst = []
-    for pat in INSTANCE:
-        for m in pat.finditer(text):
-            inst.append(f"стр.{text[: m.start()].count(chr(10)) + 1}: {m.group(0)}")
+    inst = instance_hits(text)
     results.append(("G5 границы", not inst,
                     "адресов/портов инстанса нет" if not inst else "найдено: " + ", ".join(inst[:5])))
 
