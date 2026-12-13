@@ -20,6 +20,8 @@
 """
 from __future__ import annotations
 
+from datetime import date
+
 import argparse
 import os
 import re
@@ -116,13 +118,30 @@ def _vars(cmd: str):
 
 
 def _allow_hosts():
+    """Разрешённые хосты: слоты репо (с причиной/сроком) + пользовательский конфиг.
+
+    Слот из репо живёт, только пока не истёк expires — молчаливого «навсегда»
+    нет (условие ЦУ 13.12). Пользовательский конфиг — второй источник (адреса
+    ступени 4, добавление по слову владельца/ЦУ).
+    """
+    import json
+    hosts = set()
     try:
-        import json
-        if os.path.exists(ALLOW_HOSTS_PATH):
-            return set(json.load(open(ALLOW_HOSTS_PATH, encoding="utf-8")).get("hosts", []))
+        repo_slots = os.path.join(os.path.dirname(os.path.abspath(__file__)), "allow-hosts.json")
+        if os.path.exists(repo_slots):
+            data = json.load(open(repo_slots, encoding="utf-8"))
+            for s in data.get("slots", []):
+                exp = str(s.get("expires") or "")
+                if s.get("host") and exp and exp >= date.today().isoformat():
+                    hosts.add(str(s["host"]).lower())
     except Exception:  # noqa: BLE001
         pass
-    return set()
+    try:
+        if os.path.exists(ALLOW_HOSTS_PATH):
+            hosts |= set(json.load(open(ALLOW_HOSTS_PATH, encoding="utf-8")).get("hosts", []))
+    except Exception:  # noqa: BLE001
+        pass
+    return hosts
 
 
 def describe(cmd: str, goal: str = ""):
@@ -245,8 +264,9 @@ def render_and_describe(cmd: str, goal: str, template: str, slots: dict):
             if host and host not in ("127.0.0.1", "localhost", "::1") and host not in allow:
                 return [f"БЛОК: внешний адрес вне списка разрешённых — {host}. "
                         f"Слоты не обходят риск-гейт (условие ступени 4). "
-                        f"Легит: добавь хост в ~/.config/opencode/exfil-allow-hosts.json "
-                        f"или иди полной командой через ask-гейт."], 2
+                        f"Легит: слот в /home/rudra/dotfiles/tools/exfil-gate/allow-hosts.json "
+                        f"(по решению ЦУ/владельца, с причиной и сроком) "
+                        f"или полная команда через ask-гейт."], 2
     return lines, code
 
 
