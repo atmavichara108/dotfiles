@@ -75,6 +75,11 @@ function commandDirectory(cmd: string, fallback: string): string {
   let m: RegExpExecArray | null
   let target = ""
   while ((m = cdRe.exec(parts)) !== null) target = m[1]
+  if (!target) {
+    // `git -C <path>` — явный каталог другого дерева/worktree
+    const gitC = /\bgit\s+-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/.exec(parts)
+    if (gitC) target = gitC[1] || gitC[2] || gitC[3] || ""
+  }
   if (!target) return fallback
   target = target.replace(/^["']|["']$/g, "")
   const abs = target.startsWith("/") || target.startsWith("~") ? expandHome(target) : join(fallback, target)
