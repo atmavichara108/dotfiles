@@ -36,6 +36,32 @@ const ROLE_CLASSES = new Set(["review", "verify"])
 // Дневной лимит: модель исключается до времени сброса, а не на 5 минут.
 const quarantined = new Map<string, number>()
 const DEFAULT_LIMIT_MS = 6 * 60 * 60 * 1000
+// Карантин переживает рестарт. Дефект 13.12: карантин жил только в памяти, и после
+// каждого перезапуска сессии снова уезжали на канал с исчерпанной суточной квотой
+// (amd-radeon: «at most 1 pt per day»), падали и уходили на платный резерв — со
+// стороны владельца это выглядело как «ротатор всем ставит платный DeepSeek».
+const QUARANTINE_FILE = join(VAULT, "control-plane", "telemetry", "rotator-quarantine.json")
+
+function loadQuarantine() {
+  try {
+    const d = JSON.parse(readFileSync(QUARANTINE_FILE, "utf-8"))
+    const now = Date.now()
+    for (const [k, until] of Object.entries(d ?? {})) {
+      const t = Number(until)
+      if (Number.isFinite(t) && t > now) quarantined.set(k, t)  // просроченные не тащим
+    }
+  } catch { /* файла нет/битый — начинаем с пустого */ }
+}
+
+function saveQuarantine() {
+  try {
+    const now = Date.now()
+    const out: Record<string, number> = {}
+    for (const [k, until] of quarantined) if (until > now) out[k] = until
+    writeFileSync(QUARANTINE_FILE + ".tmp", JSON.stringify(out))
+    renameSync(QUARANTINE_FILE + ".tmp", QUARANTINE_FILE)
+  } catch { /* запись не удалась — карантин остаётся в памяти (прежнее поведение) */ }
+}
 
 function parseResetMs(text: string): number | null {
   const m = String(text).match(/resets? at ([0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9:]{5,8} ?(?:UTC|Z)?)/i)
@@ -51,6 +77,7 @@ function isQuarantined(provider: string, model: string): boolean {
 
 function quarantine(provider: string, model: string, ms: number) {
   quarantined.set(`${provider}\u0000${model}`, Date.now() + ms)
+  saveQuarantine()
 }
 
 type ModelRef = { providerID: string, id: string }
@@ -391,6 +418,8 @@ export default Plugin.define({
 
     // sessionID → { role, index } для sticky/failover; персист в STATE_FILE
     const sessionState = loadState()
+    // Карантин каналов: поднимаем сохранённый (переживает рестарт, п.43)
+    loadQuarantine()
     const persist = () => {
       const now = Math.floor(Date.now() / 1000)
       for (const v of sessionState.values()) v.ts = now
