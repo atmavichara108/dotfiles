@@ -6,8 +6,12 @@ After=dbus.target
 [Service]
 Type=simple
 ExecStart=/usr/bin/dunst
-Restart=on-failure
+# always, а не on-failure: 13.12 dunst завершился с кодом 0, юнит посчитал это
+# успехом и не поднял его — канал уведомлений всех сторожей молча умер, алерты
+# уходили в пустоту (watch.service: "Notifications ... unit failed").
+Restart=always
 RestartSec=3s
+StartLimitIntervalSec=0
 # DISPLAY/:0 подхватывается из user-окружения (systemctl --user show-environment);
 # отдельный systemd-юнит нужен потому, что D-Bus-активация dunst сломана:
 #   org.knopwob.dunst.service "not named after the D-Bus name
