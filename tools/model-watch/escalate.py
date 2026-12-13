@@ -79,8 +79,15 @@ def classify(warnings: list[str]) -> str:
 
 
 def cause_key(d: dict) -> str:
+    # Группа по КЛАССУ, не по конкретному фальшивому файлу. Иначе
+    # plausible_path_fabrication:free-code:main.py и ...:utils.py считаются
+    # двумя разными поломками и алерт повторяется с каждым прогоном сторожа.
+    # За 2026-12-13 это давало три алерта за 30 мин при одной и той же причине.
+    def _class_warnings(warnings: list[str]) -> list[str]:
+        return [classify(warnings)]
+
     body = json.dumps(
-        {"status": d.get("status"), "warnings": _norm_warnings(d)},
+        {"status": d.get("status"), "reason_tag": _class_warnings(d.get("warnings") or [])},
         ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:12]
 
