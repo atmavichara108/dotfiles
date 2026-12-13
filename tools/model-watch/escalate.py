@@ -50,6 +50,34 @@ def _norm_warnings(d: dict) -> list[str]:
     return sorted(set(out))
 
 
+def classify(warnings: list[str]) -> str:
+    """Тег причины: DEGRADED перестаёт значить «шлюз лежит».
+
+    Заказ ЦУ 2026-12-13: различать классы, чтобы деградация не читалась как
+    недоступность. Порядок важен: сначала фальсификация (модель ответила, но
+    соврала), потом латентность, потом доступность.
+    """
+    w = " ".join(warnings)
+    if "plausible_content_mismatch" in w or "plausible_path_fabrication" in w \
+            or "plausible_empty" in w or "plausible_fail" in w:
+        classes = []
+        for part in warnings:
+            if part.startswith(("plausible_content_mismatch",
+                                "plausible_path_fabrication",
+                                "plausible_empty", "plausible_fail")):
+                bits = part.split(":")
+                classes.append(bits[0].replace("plausible_", ""))
+        uniq = sorted(set(classes)) or ["unknown"]
+        return "falsification:" + "+".join(uniq)
+    if "slow_alias" in w:
+        return "latency"
+    if "smoke_fail" in w or "down:" in w:
+        return "availability"
+    if "evidence_" in w:
+        return "evidence"
+    return "unknown"
+
+
 def cause_key(d: dict) -> str:
     body = json.dumps(
         {"status": d.get("status"), "warnings": _norm_warnings(d)},
@@ -127,8 +155,9 @@ def main() -> int:
         return 0
 
     cause = human_cause(d)
+    tag = classify(d.get("warnings") or [])
     ref = f"watch-{status.lower()}-{key}"
-    what = ("провайдеры шлюза деградированы: " + cause +
+    what = (f"degraded_reason: {tag} — провайдеры шлюза деградированы: " + cause +
             " — разобрать причину и/или вернуть ACTIVE")
     cond = ("статус провайдеров ACTIVE в provider-health.jsonl (проверка "
             "watch.py) или причина устранена и зафиксирована")
