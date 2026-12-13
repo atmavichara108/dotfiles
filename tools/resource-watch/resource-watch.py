@@ -112,7 +112,12 @@ def main() -> int:
         "ts": int(now),
         "threshold": args.threshold,
         "levels": levels,
-        "breaches": [m for m, _, _ in breaches],
+        # breached — ФАКТ превышения (виден всегда), notified — кого реально
+        # уведомили в этот прогон. Раньше в breaches попадали только уведомлённые,
+        # и запись с 'breaches: []' при 92% читалась как «превышений нет»
+        # (дефект наблюдаемости, замечен 13.12 при разборе диска).
+        "breached": [m for m, p in levels.items() if p >= args.threshold],
+        "notified": [m for m, _, _ in breaches],
     }
     append_journal(record)
 
