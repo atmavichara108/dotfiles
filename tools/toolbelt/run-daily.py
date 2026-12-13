@@ -173,6 +173,7 @@ def main() -> int:
                                   "--canon", os.path.join(DOT, "opencode-global/.config/opencode/AGENTS.md"),
                                   "--reg-a", os.path.join(HOME, "Projects/OpenCode-Vault/01-Policies/decisions-registry.md"),
                                   "--reg-d", os.path.join(HOME, "Projects/OpenCode-Vault/docs/org/decision-registry.md")], DOT),
+        run("funnel-check", [sys.executable, os.path.join(DOT, "tools/net/funnel-check.py")], DOT),
         waits_overdue(),
         l9_state(),
     ]
@@ -180,6 +181,7 @@ def main() -> int:
         "ship-check": os.path.join(DOT, "tools/goal/ship-check.py"),
         "crm-canon-verify": os.path.join(DOT, "tools/skills/crm-canon-verify.py"),
         "canon-cite-check": os.path.join(DOT, "tools/skills/canon-cite-check.py"),
+        "funnel-check": os.path.join(DOT, "tools/net/funnel-check.py"),
     }
     failed = [c for c in checks if c["rc"] not in (0,)]
     if a.simulate_fail:
