@@ -838,8 +838,17 @@ class Broker:
             except Exception:  # noqa: BLE001 — наблюдение вспомогательное
                 pass
             return {"ok": True, "count": len(out), "messages": out}
-        # адрес + топик: конкретный топик именно этой группы (а не профиля)
-        if topic is not None and target not in (None, "", "chat"):
+        # адрес + топик: конкретный топик именно этой группы (а не профиля).
+        # Для профиля с фиксированным чатом (chat_scope) target — это НОМЕР
+        # ТОПИКА, а не адрес: дефект 14.12 — tg-read кладёт номер топика и в
+        # topic, и в target, и ветка resolve(target) падала с «не найдена
+        # сущность PeerUser(12)». Адрес = не-цифровой или id чата (>100 000).
+        is_addr = target not in (None, "", "chat") and not (
+            # порог из _check_topic: номер топика малое число, id чата огромное
+            str(target).strip().lstrip("-").isdigit()
+            and abs(int(str(target).strip())) <= 100_000
+        )
+        if topic is not None and is_addr:
             info = await self.resolve(target)
             ent = await self.client.get_entity(int(info["id"]))
             from telethon.tl.functions.messages import GetForumTopicsRequest
