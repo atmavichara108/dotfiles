@@ -182,28 +182,15 @@ def main(argv):
     # (chat_scope) объявляет его в group_default — ID не секрет.
     group = env.get(_PROFILE["group_key"], "") or _PROFILE.get("group_default", "") or _PROFILE.get("group_default", "")
     proxy = tg_profile.parse_proxy(env.get("TG_PROXY", ""))
-    if not api_id or not api_hash or not group:
-        if not dry:
-            sys.exit(f"tg-send: заполни TG_API_ID/TG_API_HASH/{_PROFILE['group_key']} "
-                     f"в {ENV_FILE}")
+    if (not api_id or not api_hash or not group) and dry:
         # dry-run: env может быть не создан (профиль dv до шага владельца) —
         # placeholder группы из профиля, секретов нет, сеть не нужна
         tg_profile.journal_append({"action": "dry-run-noenv", "topic": topic,
                                    "reason": "env-missing-placeholder"})
-    if not os.path.exists(SESSION) or os.path.getsize(SESSION) == 0:
-        sys.exit("tg-bridge: нет действующей сессии " + SESSION + " — "
-                 "сначала вход: tg-login.py (профиль " + _PROFILE["name"]
-                 + "); пустой файл сессии убери, если появился")
-    try:
-        from telethon import TelegramClient
-    except ImportError:
-        sys.exit("tg-send: нет telethon (владелец ставит: pip install --user telethon)")
-    try:
-        import python_socks  # noqa: F401  (нужен telethon для TG_PROXY)
-    except ImportError:
-        if proxy is not None:
-            sys.exit("tg-send: задан TG_PROXY, но нет python-socks "
-                     "(владелец ставит: pip install --user 'python-socks[asyncio]')")
+    # Живой путь: ключи и файл сессии нужны ТОЛЬКО для fallback-коннекта.
+    # Пока брокер жив, они не нужны вовсе (дефект 14.12: проверки стояли до
+    # брокера и убивали профили без секретов в env — eva, hr). Валидация —
+    # в fallback-ветке send().
 
     # Разбор разметки ДО сети: dry-run и фолбэк полностью офлайн.
     wire, entities, warning = build_message(text, fmt)
@@ -254,6 +241,28 @@ def main(argv):
                                        "via": "broker",
                                        "text_preview": tg_profile.preview(text)})
             return
+
+        # Fallback-ветка: только здесь нужны ключ, файл сессии и telethon.
+        # При живом брокере они не нужны вовсе (дефект 14.12: проверки стояли
+        # до брокера и убивали профили без секретов в env — eva, hr).
+        if not api_id or not api_hash or not group:
+            sys.exit(f"tg-send: fallback отключён — нет TG_API_ID/TG_API_HASH/"
+                     f"{_PROFILE['group_key']} в {ENV_FILE}; почини брокер "
+                     "(systemctl --user restart tg-broker) и отправляй через него")
+        if not os.path.exists(SESSION) or os.path.getsize(SESSION) == 0:
+            sys.exit("tg-bridge: нет действующей сессии " + SESSION + " — "
+                     "сначала вход: tg-login.py (профиль " + _PROFILE["name"]
+                     + "); пустой файл сессии убери, если появился")
+        try:
+            from telethon import TelegramClient
+        except ImportError:
+            sys.exit("tg-send: нет telethon (владелец ставит: pip install --user telethon)")
+        try:
+            import python_socks  # noqa: F401  (нужен telethon для TG_PROXY)
+        except ImportError:
+            if proxy is not None:
+                sys.exit("tg-send: задан TG_PROXY, но нет python-socks "
+                         "(владелец ставит: pip install --user 'python-socks[asyncio]')")
 
         # один вход на аккаунт: второй одновременный коннект убивает ключ
         _key_lock_fd = tg_profile.lock_key(SESSION)
