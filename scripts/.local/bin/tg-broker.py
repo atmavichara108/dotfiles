@@ -57,8 +57,11 @@ HOST_DOWNLOAD_EXT = (".appimage", ".exe", ".msi", ".dmg", ".pkg", ".zip",
                      ".tgz", ".tar.gz", ".deb", ".pacman", ".7z", ".rar",
                      ".sha256", ".sig")
 # Проектные документы (ЦУ 11.12): дорожная карта и КП приходят pdf/docx/xlsx.
+# .epub — 14.12 (мандат ЦУ izz-tg-download-epub-1214): заказчица прислала книгу
+# в EPUB; epub — это zip-контейнер (application/epub+zip), а .zip уже в списке,
+# так что нового класса риска нет: те же проверки имени/пути/лимита.
 PROJECT_DOC_EXT = (".pdf", ".docx", ".xlsx", ".csv", ".md", ".txt",
-                   ".png", ".jpg", ".jpeg", ".zip")
+                   ".png", ".jpg", ".jpeg", ".zip", ".epub")
 # Каталог проектных материалов и группа, для которой он разрешён (одна пара).
 PROJECT_SOURCES = os.path.expanduser(
     os.environ.get("TG_PROJECT_SOURCES", "~/Projects/permapark/data/sources"))
@@ -964,7 +967,7 @@ class Broker:
                 or doc_ext in PROJECT_DOC_EXT):
             raise ValueError(
                 f"тип {mime or 'unknown'} вне белого списка "
-                "(image/*, application/pdf, pdf/docx/xlsx/csv/md/txt/png/jpg/zip) — отказ")
+                "(image/*, application/pdf, pdf/docx/xlsx/csv/md/txt/png/jpg/zip/epub) — отказ")
         if known_size and known_size > DOWNLOAD_MAX_BYTES:
             raise ValueError(
                 f"файл {known_size} байт больше лимита "
