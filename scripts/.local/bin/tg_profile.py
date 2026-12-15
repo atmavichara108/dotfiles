@@ -41,6 +41,11 @@ PROFILES = {
         "state_dir": "~/.local/state/ssa-tg",
         "group_key": "SSA_GROUP_ID",
         "allowed_topics": {33},
+        # Вложения (tg-attach): прежние рамки инцидента 2026-10-14, теперь
+        # данными профиля, а не хардкодом скрипта (15.12, профилизация).
+        "attach_prefix": "Last Login",
+        "attach_senders": ("rakhamidov",),
+        "attach_image_senders": ("rakhamidov", "atma_vichara108", "bykovm"),
         "read_topics": None,          # None = как раньше: любой явный топик
         "group_default": "",          # env обязателен (как раньше)
         "journal": None,              # журнал SSA — зона tg-guard
@@ -175,6 +180,12 @@ PROFILES = {
         "chat_scope": True,
         "allowed_topics": {2, 12, 25},
         "read_topics": {2, 12, 25},
+        # Вложения (tg-attach): префикс не задан — качаем любые имена от
+        # белого списка отправителей (заказчица и владелец; сервисный аккаунт
+        # — для своих же файлов). Секретоподобные имена сканируются отдельно.
+        "attach_prefix": "",
+        "attach_senders": ("gelevera_eva", "atma_vichara108", "allismaya"),
+        "attach_image_senders": ("gelevera_eva", "atma_vichara108", "allismaya"),
         "group_default": "-1005670540852",
         "journal": "journal.jsonl",
     },
