@@ -7,8 +7,14 @@ After=network-online.target
 Type=simple
 WorkingDirectory=/home/rudra
 ExecStart=/usr/bin/python3 %h/dotfiles/scripts/.local/bin/tg-broker.py
-Restart=on-failure
-RestartSec=20
+# Оперативность (распоряжение владельца 15.12 через sysop, проект Eva, bros):
+# простой брокера = потерянное сообщение в рабочей группе заказа. Рестарт —
+# любой, не только по падению (on-failure не поднимает процесс, вышедший сам),
+# и быстрый: 2 с. StartLimitIntervalSec=0 снимает rate-limit systemd, иначе
+# быстрые рестарты он объявляет отказом и оставляет группу без брокера.
+Restart=always
+RestartSec=2
+StartLimitIntervalSec=0
 # Ключ держит только один процесс; второй потребитель запрещён (иначе Telegram
 # убивает вход навсегда — AuthKeyDuplicated).
 Environment=PYTHONUNBUFFERED=1

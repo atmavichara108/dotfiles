@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""permapark-tg-guard — push-сторож группы «PermaPark Event's project» (мандат ЦУ 11.12).
+"""permapark-tg-guard — push-сторож рабочей группы (мандат ЦУ 11.12).
+Профиль и юнит берутся из Environment своего юнита: TG_GUARD_PROFILE (default
+permapark), TG_GUARD_UNIT, TG_WAKE_SESSION_ID/TITLE, TG_OWNER_USER. Один скрипт
+на все группы — копия под каждую группу разошлась бы (канон про локальные копии).
 
 Долгоживущий демон (user-юнит permapark-tg-guard.service). Канон сторожей:
 
@@ -33,14 +36,22 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 import tg_broker_client as bc  # noqa: E402
 
+# Профиль сторожа — из Environment юнита (default permapark, чтобы поведение
+# PermaPark не менялось). Один скрипт на все группы: копии под каждую группу
+# разошлись бы (канон про локальные копии).
+PROFILE = os.environ.get("TG_GUARD_PROFILE", "permapark")
+UNIT = os.environ.get("TG_GUARD_UNIT", "permapark-tg-guard.service")
+
 try:
     import tg_profile as _tp  # noqa: E402
-    CHAT_ID = str(_tp.PROFILES["permapark"].get("group_default") or "")
+    _PROF = _tp.profile(PROFILE)
+    CHAT_ID = str(_PROF.get("group_default") or "")
+    # paths() принимает СЛОВАРЬ профиля (не имя): мимо — fallback не сработает
+    _ENV_PATH, _SESSION_PATH, STATE_DIR = _tp.paths(_PROF)
 except Exception:  # noqa: BLE001
     CHAT_ID = ""
+    STATE_DIR = os.path.expanduser("~/.local/state/permapark-tg")
 
-PROFILE = "permapark"
-STATE_DIR = os.path.expanduser("~/.local/state/permapark-tg")
 JOURNAL = os.path.join(STATE_DIR, "guard-journal.jsonl")
 LASTID_FILE = os.path.join(STATE_DIR, "guard-last-id")
 PREVIEW = 200
@@ -48,7 +59,6 @@ SERVICE_JSON = os.path.expanduser("~/.config/opencode/service.json")
 OPENCODE_ENDPOINT = os.environ.get("OPENCODE_ENDPOINT", "http://127.0.0.1:49374")
 OPENCODE_SERVICE_USER = os.environ.get("OPENCODE_SERVICE_USER", "opencode")
 WAKE_TIMEOUT = 10.0
-UNIT = "permapark-tg-guard.service"
 
 
 def _unit_env() -> dict[str, str]:
@@ -124,6 +134,17 @@ def save_last_id(mid: int) -> None:
             f.write(str(int(mid)))
     except Exception:  # noqa: BLE001 — вспомогательный файл
         pass
+
+
+def _current_max_id() -> int:
+    """Текущий максимум id в чате профиля (только read через брокер)."""
+    try:
+        res = bc.call("read", profile=PROFILE, target="chat", limit=5,
+                      min_id=0, timeout=30)
+        ids = [int(m.get("id", 0)) for m in (res.get("messages") or [])]
+        return max(ids) if ids else 0
+    except Exception:  # noqa: BLE001 — брокер недоступен: 0 => повторим на старте
+        return 0
 
 
 def seen_ids() -> set[int]:
@@ -210,10 +231,10 @@ def wake(row: dict) -> tuple[str, str]:
     if not WAKE_SID and not WAKE_TITLE:
         return "skipped", "адрес зова не задан (Environment юнита)"
     chat = CHAT_ID or "?"
-    text = (f"TG PermaPark: новое сообщение в чате {chat} "
-            f"(id {row.get('id')}, топик {row.get('topic')}, от {row.get('from')}, "
+    text = (f"TG: новое сообщение в чате {chat} (профиль {PROFILE}, "
+            f"id {row.get('id')}, топик {row.get('topic')}, от {row.get('from')}, "
             f"источник {row.get('source', 'stream')}). "
-            "Прочитай: профиль permapark, журнал guard-journal.jsonl.")
+            f"Прочитай: профиль {PROFILE}, журнал {os.path.basename(JOURNAL)}.")
     last_err = ""
     for attempt in (1, 2):
         if attempt == 2:
@@ -340,6 +361,14 @@ def main(argv: list[str]) -> int:
     signal.signal(signal.SIGINT, _stop)
 
     min_id = last_id()
+    if min_id == 0:
+        # Первый старт сторожа группы: метки ещё нет. Берём текущий максимум
+        # чата — иначе первый же watch(id>0) залил бы историей всю переписку
+        # (и будил бы сессию на каждое старое сообщение).
+        min_id = _current_max_id()
+        save_last_id(min_id)
+        print(f"{PROFILE}-guard: первый старт — метка взята по факту "
+              f"(min_id={min_id}), история не будит", flush=True)
     SEEN.update(seen_ids())
     print(f"permapark-tg-guard: старт, профиль {PROFILE}, min_id={min_id}, "
           f"журнал {JOURNAL}", flush=True)

@@ -1,0 +1,23 @@
+[Unit]
+Description=eva-tg-guard — push-сторож группы заказа «Одностраничный сайт - Ева, брось!» (TG: журнал меты-only + wake сессии sysop на чужие сообщения)
+Documentation=file:///home/rudra/dotfiles/scripts/.local/bin/permapark-tg-guard.py
+After=network-online.target tg-broker.service opencode-serve.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/home/rudra
+ExecStart=/usr/bin/python3 %h/dotfiles/scripts/.local/bin/permapark-tg-guard.py
+Environment=TG_GUARD_PROFILE=eva
+Environment=TG_GUARD_UNIT=eva-tg-guard.service
+Environment=TG_WAKE_SESSION_ID=ses_d8b3b3520ffeNr9LhWshqQxWqB
+Environment="TG_WAKE_SESSION_TITLE=Проект «Eva, bros» (sysop)"
+Environment=TG_OWNER_USER=AllIsMaya
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

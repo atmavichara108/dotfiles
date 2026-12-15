@@ -1,112 +1,92 @@
 #!/usr/bin/env python3
-"""tg-attach — fail-closed работа с вложениями ОДНОГО разрешённого топика.
+"""tg-attach — fail-closed работа с вложениями топика (через БРОКЕР, без своей сессии).
 
 Что делает:
-  - --list:     metadata ВСЕХ вложений топика от ЛЮБОГО участника —
-               не угадываем имена, просто показываем; байты НЕ качаются;
-  - --download: скачать подходящие файлы (whitelist-префикс, только
-               Ratibor) в контролируемый temp-каталог + SHA-256;
-  - --images: скачать изображение-медиа (photo или document с mime
-                image/*) от whitelist-отправителей {rakhamidov,
-                atma_vichara108, bykovm} (регистронезависимо) в
-                контролируемый temp-каталог + SHA-256.
-Никаких отправок, никакого чтения текстов сообщений в вывод (только
-metadata), никакого group-wide read.
+   - --list:     metadata ВСЕХ вложений топика от любого участника —
+                имена не угадываем, байты НЕ качаются;
+   - --download: скачать подходящие файлы (whitelist) + SHA-256;
+   - --images:   скачать изображение-медиа (photo или document с mime
+                 image/*) от whitelist-отправителей + SHA-256.
+Никаких отправок, никакого чтения текстов сообщений в вывод (только metadata).
 
-Жёсткие рамки (owner scope, инцидент 2026-10-14):
-  - разрешённый topic: ровно 33 («Тэсты»); другие topics — отказ;
-  - --list: все участники, без фильтра имён; sha256 — только если файл
-    уже скачан ранее (лежит в ATTACH_DIR), само скачивание не запускаем;
-  - --download: единственное условие авто-скачивания — filename prefix
-    «Last Login» (регистронезависимо + нормализация разделителей
-    ' ', '_', '-' — равноценны: 'LAST_LOGIN_v2.txt' ловится,
-    'report login last' — нет) + отправитель Ratibor (username RaKHamidov);
-  - --images: whitelist-отправители {rakhamidov, atma_vichara108,
-    bykovm} (регистронезависимо) + только изображение-медиа (photo
-    или document с mime image/*); имя файла photo не угадываем —
-    «{message_id}_photo.jpg»;
-  - каталог: только /tmp/opencode/tg-topic-33-attachment/ (создаётся 0700);
-  - секретоподобные файлы (.pem/.key/.env/id_rsa/*private* и т.п.) —
-    НЕ качать, доложить только признак (secret-suspect-REFUSED).
+Профиль и границы — из tg_profile (Environment TG_PROFILE), как у tg-read/tg-send:
+   - topic:       только разрешённые темы профиля (allowed_topics);
+   - отправители: профиль задаёт attach_senders / attach_image_senders;
+   - префикс:     профиль задаёт attach_prefix ('' = без фильтра по имени);
+   - каталог:     state_dir профиля, attach/<topic>/ (0700).
+
+Переписан 15.12 (распоряжение владельца через sysop, проект «Eva, bros»):
+прежняя версия держала прямой Telethon и файл сессии ssa.session, которого после
+перехода на единый вход (канон «один вход на аккаунт») не существует — то есть
+инструмент был мёртв и нарушал канон (второй потребитель ключа). Теперь сессию
+открывает только брокер.
+
+Жёсткие рамки (сохранены из версии инцидента 2026-10-14):
+   - секретоподобные файлы (.pem/.key/.env/id_rsa/*private* и т.п.) — НЕ качать,
+     только признак secret-suspect-REFUSED;
+   - тексты сообщений и байты в stdout не попадают;
+   - --list/--download/--images взаимоисключаемы; без режима — отказ.
 
 Использование:
   python3 tg-attach.py --help
-  python3 tg-attach.py --topic 33 --list [--limit N]
-  python3 tg-attach.py --topic 33 --download [--limit N]
-  python3 tg-attach.py --topic 33 --images [--limit N]
---list, --download и --images взаимоисключаемы; без режима — отказ
-(fail-closed).
+  python3 tg-attach.py --topic 12 --list [--limit N]
+  python3 tg-attach.py --topic 12 --download [--limit N]
+  python3 tg-attach.py --topic 12 --images [--limit N]
 
-Зависимость: telethon (системно). Секреты — только ~/.config/ssa-tg/tg.env.
+Зависимость: живой брокер (systemctl --user start tg-broker.service).
 """
-import asyncio
+from __future__ import annotations
+
 import hashlib
 import json
 import os
 import sys
 
-ENV_FILE = os.path.expanduser("~/.config/ssa-tg/tg.env")
-SESSION = os.path.expanduser("~/.local/state/ssa-tg/ssa.session")
-STATE_DIR = os.path.expanduser("~/.local/state/ssa-tg")
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import tg_profile as tp  # noqa: E402
+import tg_broker_client as bc  # noqa: E402
 
-ALLOWED_TOPICS = {33}
-ALLOWED_SENDER = "rakhamidov"
-IMAGE_SENDERS = ("rakhamidov", "atma_vichara108", "bykovm")
-FILENAME_PREFIX = "Last Login"
-ATTACH_DIR = "/tmp/opencode/tg-topic-33-attachment"
+ALLOWED_SCOPE: set[int] = set(tp.profile().get("allowed_topics") or [])
+SENDERS = tuple(str(s).lower() for s in (tp.profile().get("attach_senders") or ()))
+IMAGE_SENDERS = tuple(str(s).lower()
+                       for s in (tp.profile().get("attach_image_senders") or SENDERS))
+PREFIX = str(tp.profile().get("attach_prefix") or "").strip()
 
 SECRET_HINTS = (".pem", ".key", ".env", "id_rsa", "private", ".pfx", ".p12",
                 "credentials", "secret")
 
-USAGE = """tg-attach --topic 33 (--list | --download | --images) [--limit N]
-  --topic 33   разрешён ровно topic 33 (другие — отказ, чтения нет)
+_ENV_PATH, _SESSION_PATH, _STATE_DIR = tp.paths()
+ATTACH_DIR = os.path.join(_STATE_DIR, "attach")
+
+USAGE = """tg-attach --topic ID (--list | --download | --images) [--limit N]
+  --topic ID   только разрешённые темы профиля (см. TG_PROFILE)
   --list       metadata ВСЕХ вложений топика от любого участника:
-               filename, mime, size, sha256 (если файл уже скачан),
-               message_id, from — без текстов сообщений, без скачивания
-  --download   скачать подходящие (префикс «Last Login» регистронезависимо,
-               разделители ' ', '_', '-' равноценны — 'LAST_LOGIN_v2.txt'
-               ловится, 'report login last' — нет; отправитель Ratibor)
-               + SHA-256; содержимое НЕ в вывод
-  --images     скачать изображение-медиа (photo или document с mime
-               image/*) от RaKHamidov/Atma_Vichara108/BykovM
-               (регистронезависимо) + SHA-256; имя photo не угадываем —
-               «{message_id}_photo.jpg»; секретоподобные — только признак
+               filename, mime, size, classification, message_id, from —
+               без текстов сообщений, без скачивания
+  --download   скачать от whitelist-отправителей (+ attach_prefix профиля,
+               если задан) + SHA-256; содержимое НЕ в вывод
+  --images     скачать изображение-медиа (photo или document с mime image/*)
+               от whitelist-отправителей + SHA-256; имя photo не угадываем —
+               «{{message_id}}_photo.jpg»; секретоподобные — только признак
                secret-suspect-REFUSED; содержимое НЕ в вывод
   --limit N    сколько сообщений топика сканировать (default 50, max 200)
---list, --download и --images вместе — отказ; без режима — отказ
-(fail-closed).
-Вывод: только metadata JSON-строками {topic, message_id, from, filename,
-mime, size, classification, sha256?, path?}. Тексты и байты — никогда."""
+--list, --download и --images вместе — отказ; без режима — отказ (fail-closed).
+Вывод: только metadata JSON-строками {{topic, message_id, from, filename, mime,
+size, classification, path?, sha256?}}. Тексты и байты — никогда.
+
+Сессию открывает только брокер (канон: один вход на аккаунт). Границы профиля:
+  темы: {topics} · отправители: {senders}{prefix_note}
+"""
 
 
-def load_env(path):
-    env = {}
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            env[k.strip()] = v.strip().strip("'\"")
-    return env
-
-
-def parse_proxy(url):
-    """socks5://host:port -> кортеж для telethon. Пусто -> None (прямое)."""
-    url = (url or "").strip()
-    if not url:
-        return None
-    scheme, _, rest = url.partition("://")
-    host, _, port = rest.partition(":")
-    return (scheme or "socks5", host, int(port or "1080"))
-
-
-def looks_secret(name, mime):
+def looks_secret(name: str, mime: str) -> bool:
     blob = f"{name} {mime}".lower()
     return any(h in blob for h in SECRET_HINTS)
 
 
-def classify(mime, name):
+def classify(mime: str, name: str) -> str:
     mime = (mime or "").lower()
     if mime.startswith("image/"):
         return "image"
@@ -118,61 +98,52 @@ def classify(mime, name):
     if mime.startswith(("text/", "application/json")):
         return "text-data"
     if mime.startswith(("application/x-msdownload", "application/x-sh",
-                         "application/x-executable")):
+                        "application/x-executable")):
         return "executable-suspicious"
     return "document-other"
 
 
-def _norm_sep(s):
-    """lower + разделители ' ', '_', '-' → единый разделитель (пробел)."""
+def _norm_sep(s: str) -> str:
     return s.lower().replace("_", " ").replace("-", " ")
 
 
-def _prefix_match(name, prefix):
-    """Whitelist-префикс: lower + нормализация разделителей (' ', '_', '-' → ' ').
-
-    'Last Login' ловит 'LAST_LOGIN_v2.txt' (→ 'last login v2.txt') и
-    'last_login'/'Last-Login' (→ 'last login'), но НЕ ловит
-    'report login last' и 'LAST-LINE' (→ 'last line').
-    """
+def _prefix_match(name: str, prefix: str) -> bool:
     return _norm_sep(name).startswith(_norm_sep(prefix))
 
 
-def _local_path(message_id, name):
-    """Путь уже скачанного файла в ATTACH_DIR ('' — если не скачан)."""
+def _local_path(message_id: int, name: str) -> str:
     if not name:
         return ""
-    safe = "".join(c for c in name if c not in "/\\\0").strip() or "file"
-    p = os.path.join(ATTACH_DIR, f"{message_id}_{safe}")
+    safe = _safe_name(name)
+    p = os.path.join(ATTACH_DIR, _safe_name(f"{message_id}_{safe}"))
     return p if os.path.exists(p) else ""
 
 
-def _metadata(topic, m, doc, name, sender):
-    """Metadata одного вложения: без текстов сообщений, без байтов.
-    sha256 — только если файл уже лежит скачанный в ATTACH_DIR."""
-    meta = {"topic": topic,
-            "message_id": m.id,
-            "from": sender,
-            "filename": name,
-            "mime": doc.mime_type or "",
-            "size": doc.size or 0,
-            "classification": classify(doc.mime_type or "", name)}
-    if looks_secret(name, doc.mime_type or ""):
-        meta["classification"] = "secret-suspect"
-    local = _local_path(m.id, name)
-    if local:
-        meta["path"] = local
-        meta["sha256"] = _sha256(local)
-    return meta
+def _safe_name(name: str) -> str:
+    return "".join(c for c in name if c not in "/\\\0").strip() or "file"
 
 
-def main(argv):
-    if "--help" in argv or "-h" in argv:
-        print(USAGE)  # безвредно: до сети, env и диска не доходим
-        return
+def _sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _broker_download(topic: int, message_id: int, filename: str) -> dict:
+    """Скачивание через брокер: файл ляжет в state_dir профиля, вернётся sha."""
+    res = bc.call("download", profile=tp.get_profile(), target=topic,
+                  message_id=message_id, timeout=600)
+    if not res.get("ok"):
+        raise RuntimeError(f"брокер отказал: {res.get('error')}")
+    return res
+
+
+def _main(argv: list[str]) -> None:
     limit = 50
     topic = None
-    known_vals = set()
+    known_vals: set[str] = set()
     if "--limit" in argv:
         i = argv.index("--limit")
         limit = min(int(argv[i + 1]), 200)
@@ -198,187 +169,118 @@ def main(argv):
         sys.exit(f"tg-attach: неизвестные аргументы {stray} — отказ (см. --help)")
     if topic is None:
         sys.exit("tg-attach: нет --topic ID — отказ (fail-closed; см. --help)")
-    if topic not in ALLOWED_TOPICS:
-        sys.exit(f"tg-attach: topic {topic} вне разрешённого scope "
-                 f"(разрешён: {sorted(ALLOWED_TOPICS)}) — отказ")
+    if not ALLOWED_SCOPE or topic not in ALLOWED_SCOPE:
+        sys.exit(f"tg-attach: topic {topic} вне разрешённого scope профиля "
+                 f"{tp.get_profile()} (разрешён: {sorted(ALLOWED_SCOPE)}) — отказ")
     if mode is None:
         sys.exit("tg-attach: нет режима (--list, --download или --images) — "
-                 "отказ (fail-closed; см. --help)")
+                 "отказ (fail-closed)")
 
-    env = load_env(ENV_FILE)
-    api_id = env.get("TG_API_ID", "")
-    api_hash = env.get("TG_API_HASH", "")
-    group = env.get("SSA_GROUP_ID", "")
-    proxy = parse_proxy(env.get("TG_PROXY", ""))
-    if not api_id or not api_hash or not group:
-        sys.exit("tg-attach: заполни TG_API_ID/TG_API_HASH/SSA_GROUP_ID в " + ENV_FILE)
-    try:
-        from telethon import TelegramClient
-    except ImportError:
-        sys.exit("tg-attach: нет telethon")
-    try:
-        import python_socks  # noqa: F401
-    except ImportError:
-        if proxy is not None:
-            sys.exit("tg-attach: задан TG_PROXY, но нет python-socks")
+    if not bc.available(wait_sec=10):
+        sys.exit("tg-attach: брокер недоступен — запусти "
+                 "systemctl --user start tg-broker.service (сессию открывает "
+                 "только брокер; прямой коннект запрещён)")
 
-    import asyncio
+    res = bc.call("read", profile=tp.get_profile(), target=topic,
+                  limit=limit, min_id=0, timeout=90)
+    if not res.get("ok"):
+        sys.exit(f"tg-attach: брокер: {res.get('error')}")
 
-    async def run():
-        async with TelegramClient(SESSION, int(api_id), api_hash,
-                                  proxy=proxy) as client:
-            ent = await client.get_entity(int(group))
-            topics = await _topic_ids(client, ent)
-            if topic not in topics:
-                sys.exit(f"tg-attach: топика {topic} нет в группе — отказ")
-            # Только вложения топика: reply_to изолирует тему, текстовый
-            # вывод скрипта не содержит body сообщений.
-            msgs = await client.get_messages(ent, limit=limit,
-                                             reply_to=topic)
-            found = []
-            for m in sorted(msgs, key=lambda x: x.id):
-                doc = m.document
-                photo = m.photo
-                if doc is None and photo is None:
-                    continue
-                name = _filename(m) or ""
-                sender = await _sender(m)
-                if mode == "list":
-                    if doc is None:
-                        continue  # photo без document: прежний охват --list
-                    # ВСЕ вложения, любой участник — имена не угадываем.
-                    found.append(_metadata(topic, m, doc, name, sender))
-                    continue
-                if mode == "images":
-                    # --images: whitelist-отправители + только
-                    # изображение-медиа (photo или document с mime image/*).
-                    if sender.lower() not in IMAGE_SENDERS:
-                        continue
-                    if photo is not None:
-                        # имя photo не угадываем: {message_id}_photo.jpg
-                        fname = f"{m.id}_photo.jpg"
-                        mime = "image/jpeg"
-                        size = _photo_size(m)
-                    elif (doc.mime_type or "").lower().startswith("image/"):
-                        fname = name or f"{m.id}_image"
-                        mime = doc.mime_type or ""
-                        size = doc.size or 0
-                    else:
-                        continue
-                    meta = {"topic": topic,
-                            "message_id": m.id,
-                            "from": sender,
-                            "filename": fname,
-                            "mime": mime,
-                            "size": size,
-                            "classification": classify(mime, fname)}
-                    if looks_secret(fname, mime):
-                        meta["classification"] = "secret-suspect-REFUSED"
-                        found.append(meta)
-                        continue
-                    meta["path"] = await _download_images(client, m, fname)
-                    meta["sha256"] = _sha256(meta["path"])
-                    found.append(meta)
-                    continue
-                # --download: whitelist-префикс (регистронезависимо) + Ratibor.
-                if not name or not _prefix_match(name, FILENAME_PREFIX):
-                    continue
-                if sender.lower() != ALLOWED_SENDER:
-                    continue
-                meta = _metadata(topic, m, doc, name, sender)
-                if meta["classification"] == "secret-suspect":
-                    meta["classification"] = "secret-suspect-REFUSED"
-                    found.append(meta)
-                    continue
-                meta["path"] = await _download(client, m, name)
-                meta["sha256"] = _sha256(meta["path"])
+    topic_dir = os.path.join(ATTACH_DIR, str(topic))
+    os.makedirs(topic_dir, mode=0o700, exist_ok=True)
+    os.chmod(topic_dir, 0o700)
+
+    found = []
+    for m in sorted(res.get("messages") or [], key=lambda x: x.get("id", 0)):
+        row = m.get("row") or {}
+        name = str(row.get("filename") or "")
+        mime = str(row.get("mime") or "")
+        size = int(row.get("size") or 0)
+        sender = str(row.get("from") or "").strip()
+        rtype = str(row.get("type") or "")
+        if rtype not in ("file", "photo") or not (name or mime.startswith("image/")):
+            continue
+
+        if mode == "list":
+            if rtype != "file" or not name:
+                continue  # photo без имени: прежний охват --list
+            meta = {"topic": topic, "message_id": m.get("id"),
+                    "from": sender, "filename": name, "mime": mime,
+                    "size": size, "classification": classify(mime, name)}
+            if looks_secret(name, mime):
+                meta["classification"] = "secret-suspect"
+            local = _local_path(m.get("id"), name)
+            if local:
+                meta["path"] = local
+                meta["sha256"] = _sha256(local)
+            found.append(meta)
+            continue
+
+        if mode == "images":
+            if sender.lower() not in IMAGE_SENDERS:
+                continue
+            if rtype != "photo" and not mime.lower().startswith("image/"):
+                continue
+            fname = name or f"{m.get('id')}_photo.jpg"
+            if rtype == "photo" and not name:
+                fname = f"{m.get('id')}_photo.jpg"
+                mime = "image/jpeg"
+            meta = {"topic": topic, "message_id": m.get("id"),
+                    "from": sender, "filename": fname, "mime": mime,
+                    "size": size, "classification": classify(mime, fname)}
+            if looks_secret(fname, mime):
+                meta["classification"] = "secret-suspect-REFUSED"
                 found.append(meta)
-            for row in found:
-                print(json.dumps(row, ensure_ascii=False))
-            sys.stderr.write(f"tg-attach: topic={topic} mode={mode} "
-                             f"вложений={len(found)}\n")
+                continue
+            try:
+                dl = _broker_download(topic, m.get("id"), fname)
+            except RuntimeError as exc:
+                meta["error"] = str(exc)
+                found.append(meta)
+                continue
+            meta["path"] = dl.get("path")
+            meta["sha256"] = dl.get("sha256")
+            meta["size"] = int(dl.get("size") or size)
+            found.append(meta)
+            continue
 
-    asyncio.run(run())
+        # --download: whitelist-отправитель + префикс профиля (если задан)
+        if not name or (PREFIX and not _prefix_match(name, PREFIX)):
+            continue
+        if SENDERS and sender.lower() not in SENDERS:
+            continue
+        meta = {"topic": topic, "message_id": m.get("id"),
+                "from": sender, "filename": name, "mime": mime,
+                "size": size, "classification": classify(mime, name)}
+        if looks_secret(name, mime):
+            meta["classification"] = "secret-suspect-REFUSED"
+            found.append(meta)
+            continue
+        try:
+            dl = _broker_download(topic, m.get("id"), name)
+        except RuntimeError as exc:
+            meta["error"] = str(exc)
+            found.append(meta)
+            continue
+        meta["path"] = dl.get("path")
+        meta["sha256"] = dl.get("sha256")
+        meta["size"] = int(dl.get("size") or size)
+        found.append(meta)
 
-
-async def _topic_ids(client, entity):
-    from telethon.tl.functions.messages import GetForumTopicsRequest
-    r = await client(GetForumTopicsRequest(
-        peer=entity, offset_date=None, offset_id=0, offset_topic=0, limit=100))
-    return {t.id for t in r.topics}
-
-
-async def _sender(m):
-    try:
-        s = await m.get_sender()
-        return getattr(s, "username", "") or ""
-    except Exception:  # noqa: BLE001
-        return "?"
-
-
-def _filename(m):
-    doc = m.document
-    if doc is None:
-        # photo-сообщение (MessageMediaPhoto): имени нет, не падаем —
-        # fail-closed; размер photo идёт через _photo_size отдельно.
-        return ""
-    for attr in (doc.attributes or []):
-        if hasattr(attr, "file_name") and attr.file_name:
-            return os.path.basename(attr.file_name)
-    return ""
-
-
-async def _download(client, m, name):
-    os.makedirs(ATTACH_DIR, mode=0o700, exist_ok=True)
-    safe = "".join(c for c in name if c not in "/\\\0").strip() or "file"
-    dest = os.path.join(ATTACH_DIR, f"{m.id}_{safe}")
-    return await _with_timeout("download " + safe,
-                               client.download_media(m, file=dest))
-
-
-def _photo_size(m):
-    """Размер photo в байтах (File-обёртка Telethon); сбой — 0
-    (как tg-watch._media_meta: метаданные без скачивания байтов)."""
-    try:
-        return m.file.size or 0
-    except Exception:  # noqa: BLE001
-        return 0
+    for row in found:
+        print(json.dumps(row, ensure_ascii=False))
+    sys.stderr.write(f"tg-attach: topic={topic} mode={mode} "
+                     f"профиль={tp.get_profile()} вложений={len(found)}\n")
 
 
-async def _download_images(client, m, fname):
-    """Скачивание --images: dest в ATTACH_DIR с префиксом message_id;
-    имена, уже начинающиеся с «{id}_» (photo: «{id}_photo.jpg»), —
-    без второго префикса."""
-    os.makedirs(ATTACH_DIR, mode=0o700, exist_ok=True)
-    safe = "".join(c for c in fname if c not in "/\\\0").strip() or "file"
-    if safe.startswith(f"{m.id}_"):
-        dest = os.path.join(ATTACH_DIR, safe)
-    else:
-        dest = os.path.join(ATTACH_DIR, f"{m.id}_{safe}")
-    return await _with_timeout("images " + safe,
-                               client.download_media(m, file=dest))
-
-
-ATTACH_TIMEOUT = int(os.environ.get("TG_ATTACH_TIMEOUT", "60"))
-
-
-async def _with_timeout(what, coro):
-    """Явный таймаут вместо молчаливого hang (инцидент control-top
-    2026-10-28: в tor-режиме download висел 120с без вывода)."""
-    try:
-        return await asyncio.wait_for(coro, timeout=ATTACH_TIMEOUT)
-    except asyncio.TimeoutError:
-        sys.exit(f"tg-attach: ТАЙМАУТ {ATTACH_TIMEOUT}с на {what} — отказ "
-                 f"(не молчаливый hang). Проверь прокси-режим "
-                 f"(TG_PROXY) и повтори.")
-
-
-def _sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def main(argv: list[str]) -> None:
+    if "--help" in argv or "-h" in argv:
+        prefix_note = f" · префикс «{PREFIX}»" if PREFIX else " · префикс не задан"
+        print(USAGE.format(topics=sorted(ALLOWED_SCOPE),
+                           senders=sorted(SENDERS) or "— (любой)",
+                           prefix_note=prefix_note))
+        return
+    _main(argv)
 
 
 if __name__ == "__main__":
