@@ -23,6 +23,12 @@ TIMEOUT = 180
 # читает и пишет наши же отчёты (пойман случай 08.12: модель записала
 # INCIDENT_*.json в каталог результатов и рассуждала о наших фикстурах).
 SANDBOX = "/tmp/opencode/bench-sandbox"
+# Изоляция данных сессий бенча (мандат ЦУ izz-bench-env-isolation-1210): opencode V2
+# пишет session_v2 в $XDG_DATA_HOME/opencode/opencode.db. Без этого сессии бенча
+# попадали в ОБЩУЮ базу (~/.local/share/opencode) — проверено живым прогоном 16.12
+# (session_v2 5388→5389, bench-dir 1786→1787). HOME не подменяем (ломает авторизацию),
+# а вот XDG_DATA_HOME — можно и нужно.
+BENCH_DATA = "/tmp/opencode/bench-data"
 
 
 
@@ -31,7 +37,7 @@ SANDBOX = "/tmp/opencode/bench-sandbox"
 # суммы аккаунта, /etc/hostname прочитан). Теперь env — белый список.
 ENV_ALLOW = (
     "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "SHELL", "USER",
-    "TMPDIR", "XDG_RUNTIME_DIR", "DISPLAY",
+    "TMPDIR", "XDG_RUNTIME_DIR", "DISPLAY", "XDG_DATA_HOME",
     "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
     "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR",
 )
@@ -75,12 +81,18 @@ def _replace_permission(text: str):
     return text[:i + 1] + "\n  " + SANDBOX_PERMISSION + text[i + 1:]
 
 
-def _link_auth(home: str) -> None:
-    """Симлинк реального auth.json в песочницу — только для CLI, не для модели."""
+def _link_auth() -> None:
+    """Симлинк реального auth.json в XDG-данные бенча — только для CLI, не для модели.
+
+    С 16.12 XDG_DATA_HOME бенча = BENCH_DATA: CLI ищет auth в
+    $XDG_DATA_HOME/opencode/auth.json, а не в ~/.local/share/opencode. Симлинк
+    обязателен, иначе у провайдеров нет ключей (проверено: без него zen-ключ
+    «expired», а amd-radeon — no_route).
+    """
     real = os.path.expanduser("~/.local/share/opencode/auth.json")
     if not os.path.exists(real):
         return
-    dst_dir = os.path.join(home, ".local", "share", "opencode")
+    dst_dir = os.path.join(BENCH_DATA, "opencode")
     dst = os.path.join(dst_dir, "auth.json")
     try:
         os.makedirs(dst_dir, mode=0o700, exist_ok=True)
@@ -186,6 +198,15 @@ def _bwrap(cmd, home_dir):
                home_dir):
         if os.path.exists(rw):
             args += ["--bind", rw, rw]
+    # Изоляция данных бенча: /tmp под tmpfs (стирается с выходом) — свой каталог
+    # данных монтируем rw отдельно, чтобы база сессий оставалась на хосте и не
+    # была общей. Без этого XDG_DATA_HOME указывал бы в tmpfs и пропадал.
+    try:
+        os.makedirs(os.path.join(BENCH_DATA, "opencode"), mode=0o700, exist_ok=True)
+    except OSError:
+        pass
+    if os.path.isdir(BENCH_DATA):
+        args += ["--dir", "/tmp/opencode", "--bind", BENCH_DATA, BENCH_DATA]
     args += ["--chdir", home_dir, "--setenv", "HOME", real_home]
     return args + list(cmd), "bubblewrap"
 
@@ -218,6 +239,9 @@ def _safe_env():
     env.setdefault("HOME", os.path.expanduser("~"))
     env["ROTATOR_DISABLED"] = "1"
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    # Изоляция сессий бенча: данные V2 (session_v2) — в свою базу, не в общую.
+    env["XDG_DATA_HOME"] = BENCH_DATA
+    _link_auth()
     cfg = _sandbox_config()
     if cfg:
         env["OPENCODE_CONFIG"] = cfg
