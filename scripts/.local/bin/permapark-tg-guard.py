@@ -12,7 +12,9 @@ permapark), TG_GUARD_UNIT, TG_WAKE_SESSION_ID/TITLE, TG_OWNER_USER. Один с�
   здесь сразу правильно.
 - журнал ~/.local/state/permapark-tg/guard-journal.jsonl, меты-only:
   ts, id, topic, from, text_preview <= 200; без полных тел и секретов.
-- wake: входящее от чужого (from != владелец) будит сессию с названием из юнита
+- wake: входящее от чужого (from != владелец) будит сессию с названием из юнита.
+  Пустой from — это нераспознанный автор (кэш Telethon), а не служебное событие:
+  такие тоже будят (дефект 16.12: сторож молчал на содержательные сообщения).
   (адрес зова — Environment, умолчаний в коде нет).
 - fail-open: журнал пишется первым; wake — best-effort; недоступность брокера или
   сервера не роняет демон.
@@ -288,13 +290,18 @@ def handle_row(row: dict, probe: bool = False, force_wake: bool = False) -> dict
         entry["probe"] = True
     out = bool(row.get("out"))
     sender = str(row.get("from") or "").strip()
-    # будим только по реальному сообщению: есть id, есть автор, автор — не владелец
+    # будим по реальному сообщению: есть id, входящее (не out), и автор — либо
+    # не владелец, либо не распознан (см. ниже). Явная CLI-проба (force_wake) —
+    # осознанный тест зова, иначе зов становился непроверяемым: «зелёное там,
+    # где не мерили» (ЦУ 11.12).
     is_probe = bool(probe) or sender == "probe"
-    # Пункт 4: события СТРИМА с пустым/пробным автором не будят. Явная CLI-проба
-    # (force_wake) — осознанный тест зова, иначе зов становился непроверяемым:
-    # «зелёное там, где не мерили» (ЦУ 11.12).
+    # Реальное входящее сообщение. Пустой автор — это НЕ служебное событие, а
+    # нераспознанный автор (кэш Telethon в read/watch): дефект 16.12 — сторож
+    # молчал на содержательные сообщения (id 82/85/94/97 в eva), потому что
+    # требовал непустой sender. «Все сообщения по всем топикам» — так не работает:
+    # при пустом авторе будим тоже (своё — out=True — по-прежнему молчим).
     stream_ok = (isinstance(row.get("id"), int) and row.get("id") > 0
-                 and sender and sender != OWNER and not is_probe)
+                 and (not sender or sender != OWNER) and not is_probe)
     if not out and (force_wake or stream_ok):
         status, err = wake(row)
         entry["wake"] = status
