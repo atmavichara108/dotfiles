@@ -182,25 +182,36 @@ def _patch_agents(text: str):
     return text[:z] + ",\n  " + BENCH_AGENT_CONFIG + "\n" + text[z:]
 
 
+def _auth_paths():
+    real = os.path.expanduser("~/.local/share/opencode/auth.json")
+    dst = os.path.join(BENCH_DATA, "opencode", "auth.json")
+    return real, dst
+
+
 def _link_auth() -> None:
-    """Симлинк реального auth.json в XDG-данные бенча — только для CLI, не для модели.
+    """Плейсхолдер под ro-bind авторизации в XDG-данные бенча (CLI её там ищет).
 
     С 16.12 XDG_DATA_HOME бенча = BENCH_DATA: CLI ищет auth в
-    $XDG_DATA_HOME/opencode/auth.json, а не в ~/.local/share/opencode. Симлинк
-    обязателен, иначе у провайдеров нет ключей (проверено: без него zen-ключ
-    «expired», а amd-radeon — no_route).
+    $XDG_DATA_HOME/opencode/auth.json. Но СИМЛИНК на реальный путь больше не
+    работает: rw-монтирование ~/.local/share/opencode из bwrap убрано (ЦУ
+    bwrap-зонд 16.12 — auth.json и общая база были видны из песочницы), и
+    симлинк внутри bwrap вёл бы в пустоту. Поэтому здесь пустой файл-заглушка
+    (секретов на хосте в bench-data нет), а реальный auth подкладывается
+    ro-bind-ом одного файла внутри bwrap (см. _bwrap).
     """
-    real = os.path.expanduser("~/.local/share/opencode/auth.json")
+    real, dst = _auth_paths()
     if not os.path.exists(real):
         return
-    dst_dir = os.path.join(BENCH_DATA, "opencode")
-    dst = os.path.join(dst_dir, "auth.json")
     try:
-        os.makedirs(dst_dir, mode=0o700, exist_ok=True)
-        if not os.path.lexists(dst):
-            os.symlink(real, dst)
+        os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+        if os.path.islink(dst):
+            os.unlink(dst)
+        if not os.path.exists(dst):
+            with open(dst, "w", encoding="utf-8"):
+                pass
     except OSError:
         pass
+
 
 def _sandbox_config():
     """Копия основного конфига + запрет инструментов (инцидент 11.12).
@@ -302,11 +313,13 @@ def _bwrap(cmd, home_dir):
     copy_root = _copy_root()
     if os.path.isdir(copy_root):
         args += ["--ro-bind", copy_root, copy_root]
-    for rw in (os.path.join(real_home, ".local", "share", "opencode"),
-               os.path.join(real_home, ".local", "state", "opencode"),
-               home_dir):
-        if os.path.exists(rw):
-            args += ["--bind", rw, rw]
+    # НЕ монтируем rw ~/.local/share/opencode и ~/.local/state/opencode (дефект
+    # 16.12, нашёл ЦУ bwrap-зондом): через них shell видел auth.json и общую
+    # базу (2.3 ГБ) и мог их менять — изоляция держалась только на флагах CLI.
+    # Теперь данные бенча в BENCH_DATA (XDG_DATA_HOME), а из авторизации виден
+    # ТОЛЬКО один файл (ro-bind ниже); в песочнице — bench-data и home_dir.
+    if os.path.exists(home_dir):
+        args += ["--bind", home_dir, home_dir]
     # Изоляция данных бенча: /tmp под tmpfs (стирается с выходом) — свой каталог
     # данных монтируем rw отдельно, чтобы база сессий оставалась на хосте и не
     # была общей. Без этого XDG_DATA_HOME указывал бы в tmpfs и пропадал.
@@ -316,6 +329,12 @@ def _bwrap(cmd, home_dir):
         pass
     if os.path.isdir(BENCH_DATA):
         args += ["--dir", "/tmp/opencode", "--bind", BENCH_DATA, BENCH_DATA]
+    # Авторизация: только ОДИН файл ro-bind в bench-data — не каталог
+    # ~/.local/share/opencode (иначе общая база и auth видны из shell — ЦУ зонд).
+    _link_auth()
+    real_auth, dst_auth = _auth_paths()
+    if os.path.exists(real_auth) and os.path.exists(dst_auth):
+        args += ["--ro-bind", real_auth, dst_auth]
     args += ["--chdir", home_dir, "--setenv", "HOME", real_home]
     return args + list(cmd), "bubblewrap"
 
