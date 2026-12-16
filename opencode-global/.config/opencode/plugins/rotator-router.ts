@@ -335,6 +335,8 @@ type SessState = {
   role: string
   index: number
   ts?: number
+  // сессия, в которой было вложение-картинка: дальше только vision-модели (16.12)
+  vision?: boolean
   // модель до переключения: на неё откатываемся при лимите/429
   prev?: { providerID: string, id: string }
 }
@@ -347,8 +349,9 @@ function loadState(): Map<string, SessState> {
       const v = asRecord(raw)
       if (typeof v.role === "string" && typeof v.index === "number") {
         const prev = asRecord(v.prev)
+        const vis = v.vision === true
         out.set(sid, {
-          role: v.role, index: v.index, ts: Number(v.ts ?? 0),
+          role: v.role, index: v.index, ts: Number(v.ts ?? 0), vision: vis,
           prev: (typeof prev.providerID === "string" && typeof prev.id === "string")
             ? { providerID: prev.providerID, id: prev.id } : undefined,
         })
@@ -476,10 +479,22 @@ export default Plugin.define({
         } catch {}
         const isRoleClass = ROLE_CLASSES.has(role)
         const mayClassify = !isRoleClass && routing.classifierRoles.includes(role)
+        // Картинка в промпте — класс видения, не классификации (дефект 16.12:
+        // ротатор уводил сессию с картинкой на модель без vision, запрос падал:
+        // «Model DeepSeek-V4-Flash does not support image input»). Классификатор
+        // получает только текст и про картинку ничего не знает.
+        const existing0 = sessionState.get(sessionID)
+        const promptFiles = Array.isArray((ev.prompt as any)?.files) ? (ev.prompt as any).files : []
+        const hasImage = promptFiles.some((f: any) => /^image\//i.test(String(f?.mime ?? "")))
+        // Сессия, в которой хоть раз была картинка, остаётся «зрячей»: смена на
+        // не-vision модель роняет историю с изображением — такой же случай.
+        const prevVision = existing0?.vision === true
+        const wantVision = hasImage || prevVision
         // D3: verify/review и прочие вне списка — всегда класс роли (Р-109).
         // Классификатор получает только классы задач: review/verify — роли, не задачи.
         let cls = role
-        if (mayClassify) {
+        if (wantVision) cls = "vision"
+        else if (mayClassify) {
           const got = await classify(String(ev.prompt?.text ?? ""), [...TASK_CLASSES])
           if (got && TASK_CLASSES.has(got)) cls = got
         }
@@ -525,21 +540,21 @@ export default Plugin.define({
             to_provider: null, to_model: null, reason: "skip", guard: "context_shrink",
             need_tokens: needTokens, ctx_now: ctxNow, candidates: fits.length,
           })
-          sessionState.set(sessionID, { role: cls, index: 0, prev: existing?.prev })
+          sessionState.set(sessionID, { role: cls, index: 0, prev: existing?.prev, vision: wantVision })
           persist()
           return
         }
         // Та же модель — переключать нечего (762 из 1015 записей журнала были
         // переключением «в себя»): состояние обновляем, вызов пропускаем.
         if (fromProvider === pick.provider && fromModel === pick.model) {
-          sessionState.set(sessionID, { role: cls, index: pickedIndex, prev: existing?.prev })
+          sessionState.set(sessionID, { role: cls, index: pickedIndex, prev: existing?.prev, vision: wantVision })
           persist()
           return
         }
         const prevModel = existing?.prev
           ?? (fromProvider && fromModel ? { providerID: fromProvider, id: fromModel } : undefined)
         // sticky: первый выбор — offset (не 0), дальше failover идёт по list[index+1]
-        sessionState.set(sessionID, { role: cls, index: pickedIndex, prev: prevModel })
+        sessionState.set(sessionID, { role: cls, index: pickedIndex, prev: prevModel, vision: wantVision })
         persist()
         await ctx.session.switchModel({
           sessionID,
