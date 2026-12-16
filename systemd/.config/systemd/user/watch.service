@@ -12,6 +12,10 @@ Type=oneshot
 # (/usr/bin/zsh), поэтому внутри ExecStart printf пишется как `%%s`. Иначе в
 # сводку уходит путь оболочки вместо JSON и алерт всегда говорит «нет данных»
 # (дефект 13.12: 305 пустых сводок за неделю — деталь терялась).
-ExecStart=/bin/sh -c 'out=$(/usr/bin/python3 %h/Projects/OpenCode-Vault/tools/key-rotator/watch.py); code=$?; summary=$(printf "%%s" "$out" | /usr/bin/python3 %h/dotfiles/tools/model-watch/watch-summary.py); /usr/bin/logger -t watch-alert "exit=$code $summary"; esc=$(printf "%%s" "$out" | /usr/bin/python3 %h/dotfiles/tools/model-watch/escalate.py) || esc="escalate failed"; /usr/bin/logger -t watch-escalate "$esc"; case "$esc" in ESCALATED*) /usr/bin/notify-send -u critical "Сторож шлюза: сбой (exit $code)" "$summary | детали: control-plane/telemetry/provider-health.jsonl" ;; esac; exit $code'
+# Всплывающие окна владельцу отключены по слову владельца 16.12: сторож
+# не должен дёргать оператора при каждом DEGRADED/канальном сбое. Алерт остаётся
+# в журнале, health-строке и адресуемом ожидании в waits; пользовательское
+# уведомление не создаёт обработку, только повторяющийся инфошум.
+ExecStart=/bin/sh -c 'out=$(/usr/bin/python3 %h/Projects/OpenCode-Vault/tools/key-rotator/watch.py); code=$?; summary=$(printf "%%s" "$out" | /usr/bin/python3 %h/dotfiles/tools/model-watch/watch-summary.py); /usr/bin/logger -t watch-alert "exit=$code $summary"; esc=$(printf "%%s" "$out" | /usr/bin/python3 %h/dotfiles/tools/model-watch/escalate.py) || esc="escalate failed"; /usr/bin/logger -t watch-escalate "$esc"; exit $code'
 SuccessExitStatus=0 1
 NoNewPrivileges=yes
