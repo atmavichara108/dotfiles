@@ -81,6 +81,107 @@ def _replace_permission(text: str):
     return text[:i + 1] + "\n  " + SANDBOX_PERMISSION + text[i + 1:]
 
 
+def _append_permissions_deny(text: str):
+    """Дописать в КОНЕЦ массива permissions правило deny на всё.
+
+    CLI 2.5 читает только `permissions` (массив правил V2); объект `permission`
+    (V1-формат, который мы вставляли) игнорируется молча — поэтому запрет не
+    действовал (16.12: модель выполнила shell и получила HELLO_FROM_BENCH).
+    Семантика: последний совпавший матч побеждает; wildcard `"*"` для action
+    есть в базовой политике. Значит наше правило должно быть последним в
+    массиве. Правим текст (JSONC с комментариями), не парсим/пересобираем.
+    """
+    key = '"permissions"'
+    i = text.find(key)
+    if i < 0:
+        return None
+    j = text.find("[", i)
+    if j < 0:
+        return None
+    depth, k = 0, j
+    in_str, esc = False, False
+    while k < len(text):
+        ch = text[k]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth -= 1
+                if depth == 0:
+                    break
+        k += 1
+    if depth != 0:
+        return None
+    head = text[:k].rstrip()
+    had_trailing_comma = head.endswith(",")
+    if had_trailing_comma:
+        head = head[:-1].rstrip()
+    rule = '\n    { "action": "*", "resource": "*", "effect": "deny" }\n  '
+    return head + "," + rule + text[k:]
+
+
+BENCH_AGENT = "bench-iso"
+
+# Агент-запретитель: правила агента в склейке идут ПОСЛЕДНИМИ (дока: lower-priority
+# конфиг → global → agent rules), поэтому только они реально перекрывают
+# `allow shell *` из глобального конфига. Проверено 16.12: deny в `permissions`
+# нашего документа (и в начале, и в конце) НЕ работал — shell выполнялся; а
+# `--agent bench-iso` с этим правилом — shell недоступен.
+BENCH_AGENT_CONFIG = (
+    '"agents": { "' + BENCH_AGENT + '": { "description": "bench isolated: tools denied", '
+    '"mode": "primary", "permissions": [ { "action": "*", "resource": "*", '
+    '"effect": "deny" } ] } }'
+)
+
+
+def _patch_agents(text: str):
+    """Вписать агента-запретителя в секцию agents (или добавить её)."""
+    key = '"agents"'
+    i = text.find(key)
+    if i >= 0:
+        j = text.find("{", i)
+        if j < 0:
+            return None
+        depth, k = 0, j
+        in_str, esc = False, False
+        while k < len(text):
+            ch = text[k]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+            k += 1
+        if depth != 0:
+            return None
+        return text[:i] + BENCH_AGENT_CONFIG + text[k + 1:]
+    # секции нет — вставляем перед финальной }
+    z = text.rfind("}")
+    if z < 0:
+        return None
+    return text[:z] + ",\n  " + BENCH_AGENT_CONFIG + "\n" + text[z:]
+
+
 def _link_auth() -> None:
     """Симлинк реального auth.json в XDG-данные бенча — только для CLI, не для модели.
 
@@ -114,6 +215,14 @@ def _sandbox_config():
     except OSError:
         return None
     patched = _replace_permission(text)
+    if patched is None:
+        return None
+    # V2: запрет — массивом permissions (объект permission не читается CLI 2.5).
+    patched = _append_permissions_deny(patched)
+    if patched is None:
+        return None
+    # Реально действует только агент: его правила идут последними в склейке.
+    patched = _patch_agents(patched)
     if patched is None:
         return None
     out = os.path.join(_sandbox(), "opencode-sandbox.json")
@@ -270,6 +379,9 @@ def call_model(model_id, prompt, attachments=None):
         # с --auto и без), а без --standalone тот же вызов отвечает за 19 с.
         # Поэтому vision идёт через службу; это фиксируется в отчёте.
         *([] if attachments else ["--standalone"]),
+        # Агент-запретитель: его permissions идут последними и перекрывают
+        # `allow shell *` глобального конфига (иначе модель выполняла shell).
+        "--agent", BENCH_AGENT,
         "-m", model_id,
         "--format", "json",
     ]
