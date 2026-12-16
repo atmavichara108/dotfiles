@@ -179,7 +179,7 @@ function loadRouting(): Routing | null {
 // (step-5-preview, kimi-k3.1-pro, GLM, Hy4) физически не попадали в выбор:
 // в каждом классе оставались три кандидата, и хеш-разнообразие крутило слабую
 // 35B-A3B по всем сессиям (дефект 10.12, карта глюков п.21).
-type AdmissionEntry = { roles: string[] | null, context: number | null }
+type AdmissionEntry = { roles: string[] | null, context: number | null, attachments: boolean | null }
 type Admission = Map<string, AdmissionEntry>
 
 function admission(): Admission {
@@ -196,9 +196,12 @@ function admission(): Admission {
       // partial без явных ролей не допускаем: неясный допуск = недопуск.
       if (status === "partial" && (!roles || roles.length === 0)) continue
       const ctx = Number(m.context)
+      const caps = asRecord(m.capabilities)
+      const att = caps.attachments === true ? true : (caps.attachments === false ? false : null)
       out.set(`${m.provider}\u0000${m.model}`, {
         roles,
         context: Number.isFinite(ctx) && ctx > 0 ? ctx : null,
+        attachments: att,
       })
     } catch { /* строка битая — пропускаем, остальные работают */ }
   }
@@ -268,6 +271,12 @@ function fitsContext(ctxCand: number | null, need: number): boolean {
 function mayShrink(ctxNow: number | null, ctxCand: number | null): boolean {
   if (ctxNow === null || ctxCand === null) return false
   return ctxCand >= ctxNow * 0.97
+}
+
+// Capability-aware: может ли модель принять вложение-картинку (16.12).
+// true — подтверждено в допуске; false/null — нельзя считать, что может.
+function attachmentsOf(admitted: Admission, provider: string, model: string): boolean {
+  return admitted.get(`${provider}\u0000${model}`)?.attachments === true
 }
 
 function poolEnabled(): (provider: string, model: string) => boolean {
@@ -498,7 +507,14 @@ export default Plugin.define({
           const got = await classify(String(ev.prompt?.text ?? ""), [...TASK_CLASSES])
           if (got && TASK_CLASSES.has(got)) cls = got
         }
-        const list = pickCandidates(routing, cls, admitted, enabled)
+        let list = pickCandidates(routing, cls, admitted, enabled)
+        // capability-check: если в промпте картинка или она есть в истории сессии —
+        // только модели с подтверждённым входом вложений (индустриальная классика
+        // «auto-router игнорирует vision»: LiteLLM #35223; ответ ИЦ 9ef2d53860f5).
+        if (wantVision) {
+          const capList = list.filter((c) => attachmentsOf(admitted, c.provider, c.model))
+          if (capList.length > 0) list = capList
+        }
         // Разнообразие между агентами (слово владельца 10.12): сдвиг от агента,
         // а не list[0]. Карантин/лимиты уже отфильтрованы pickCandidates —
         // hash не выбирает из карантина.
