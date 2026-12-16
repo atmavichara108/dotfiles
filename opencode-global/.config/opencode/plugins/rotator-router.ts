@@ -36,6 +36,21 @@ const ROLE_CLASSES = new Set(["review", "verify"])
 // Дневной лимит: модель исключается до времени сброса, а не на 5 минут.
 const quarantined = new Map<string, number>()
 const DEFAULT_LIMIT_MS = 6 * 60 * 60 * 1000
+// Пороги карантина по ТИПУ ошибки (ответ ИПТ 16.12, п.4): лимит квоты и расход —
+// не одно и то же, как auth и таймаут. Один TTL на все классы прятал разницу.
+const LIMIT_TTL_MS = 60 * 60 * 1000            // rate limit без времени сброса — час
+const AUTH_TTL_MS = 12 * 60 * 60 * 1000        // ключ/доступ — полдня, сам не пройдёт
+const TIMEOUT_TTL_MS = 15 * 60 * 1000          // таймаут — четверть часа, канал живой
+// spend-cap — особый класс (Anthropic enforced_spend_limit_reached): это НЕ rate-limit,
+// повторять бессмысленно; считается расходом, алерт + фолбэк (ответ ИПТ, п.5).
+function classifyFailure(text: string): "rate_limit" | "auth" | "timeout" | "spend_cap" | "other" {
+  const t = String(text)
+  if (/enforced_spend_limit_reached|spend.?cap|spending limit|budget.?limit/i.test(t)) return "spend_cap"
+  if (/daily usage limit|rate limit|429|too many requests/i.test(t)) return "rate_limit"
+  if (/unauthori[sz]ed|invalid api key|forbidden|401|403/i.test(t)) return "auth"
+  if (/timeout|timed out|ETIMEDOUT|ECONNRESET|502|503|504/i.test(t)) return "timeout"
+  return "other"
+}
 // Карантин переживает рестарт. Дефект 13.12: карантин жил только в памяти, и после
 // каждого перезапуска сессии снова уезжали на канал с исчерпанной суточной квотой
 // (amd-radeon: «at most 1 pt per day»), падали и уходили на платный резерв — со
@@ -513,7 +528,19 @@ export default Plugin.define({
         // «auto-router игнорирует vision»: LiteLLM #35223; ответ ИЦ 9ef2d53860f5).
         if (wantVision) {
           const capList = list.filter((c) => attachmentsOf(admitted, c.provider, c.model))
-          if (capList.length > 0) list = capList
+          if (capList.length === 0) {
+            // Пустой пул после capability-фильтра — не молчать (образец vLLM SR:
+            // minimum_candidates после отсева). Пин НЕ остаётся: сообщение ушло бы
+            // на модель, которая не примет картинку. Пишем причину и остаёмся.
+            journal({
+              ts: Math.floor(Date.now() / 1000), session_id: sessionID,
+              agent: role, class: cls, role, from_provider: fromProvider, from_model: fromModel,
+              to_provider: null, to_model: null, reason: "skip", guard: "capability_empty",
+              need_tokens: needTokens, candidates: list.length, required: "attachments",
+            })
+            return
+          }
+          list = capList
         }
         // Разнообразие между агентами (слово владельца 10.12): сдвиг от агента,
         // а не list[0]. Карантин/лимиты уже отфильтрованы pickCandidates —
@@ -642,7 +669,9 @@ export default Plugin.define({
         if (!sessionID || !st || !routing) return
         // Дневной лимит/429: откат на модель до переключения + карантин до сброса
         const errText = String(ev.error?.message ?? ev.error ?? ev.message ?? "")
-        const limitHit = /daily usage limit|rate limit|429|too many requests/i.test(errText)
+        const failClass = classifyFailure(errText)
+        // spend-cap не лечится повтором: фолбэк и карантин по длинному TTL.
+        const limitHit = failClass === "rate_limit" || failClass === "spend_cap"
         const prev = st.prev
         if (limitHit && prev) {
           const cur = asRecord(ev.model)
@@ -652,7 +681,13 @@ export default Plugin.define({
           try { needNow = await sessionNeed(ctx, sessionID) } catch {}
           if (curProvider && curModel) {
             const resetMs = parseResetMs(errText)
-            quarantine(curProvider, curModel, resetMs ? Math.max(60_000, resetMs - Date.now()) : DEFAULT_LIMIT_MS)
+            // время сброса от провайдера — источник; иначе порог по типу ошибки
+            const ttl = resetMs ? Math.max(60_000, resetMs - Date.now())
+              : failClass === "auth" ? AUTH_TTL_MS
+              : failClass === "rate_limit" ? LIMIT_TTL_MS
+              : failClass === "spend_cap" ? AUTH_TTL_MS
+              : TIMEOUT_TTL_MS
+            quarantine(curProvider, curModel, ttl)
           }
           // Откат на прежнюю модель — тоже только если её окно вмещает историю (п.42).
           const backCtx = contextOf(admitted, prev.providerID, prev.id)
