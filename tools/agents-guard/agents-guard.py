@@ -88,6 +88,18 @@ def find_instruction_files(directory: Path) -> list[Path]:
 
 
 def check(directory: Path) -> dict:
+    # Осознанный обход — тот же ключ, что и в плагине (декларация AGENTS.md/C4;
+    # иначе обход есть только у плагина, а ручная проверка/тест блокируются
+    # безусловно). Селфтест снимает переменную на время прогона.
+    if os.environ.get("AGENTS_GUARD", "") == "0":
+        return {
+            "verdict": "ALLOW",
+            "code": 0,
+            "dir": str(directory),
+            "reason": "осознанный обход AGENTS_GUARD=0",
+            "files": [],
+        }
+
     ok, why = is_allowed(directory)
     if ok:
         return {
@@ -123,6 +135,9 @@ def check(directory: Path) -> dict:
 
 def selftest() -> int:
     """3 сценария (DoD): репо с AGENTS.md → ALLOW; чужой с AGENTS.md → BLOCK; чужой чистый → ALLOW."""
+    # Selftest проверяет сами правила — под обходом AGENTS_GUARD=0 он дал бы
+    # ложный ALLOW; снимаем переменную на время прогона.
+    bypass = os.environ.pop("AGENTS_GUARD", None)
     results = []
 
     # Сценарий 1: разрешённая зона (репозиторий владельца) с AGENTS.md
