@@ -30,6 +30,17 @@ date: 2026-12-16
 Системный микшер не был причиной: sink не muted, а YouTube и Strawberry работали.
 Изменение прокси не требуется; SOCKS-прокси остался включённым.
 
+## Music-player regression
+
+Запуск Chromium-плеера в момент общего media-session не является изменением
+микшера или его правилами: Chromium получил отдельный sink-input. В одном
+промежуточном снимке Strawberry оказался `Corked=yes` одновременно с активным
+Chromium; это временное media-session/pipewire-состояние, а не удалённый sink
+или mute системного выхода.
+
+После остановки Chromium подтверждено: Strawberry снова `Corked=no`,
+`Mute=no`, sink-input активен, `playerctl strawberry = Playing`.
+
 ## Fix
 
 Точечно запущен `Play current` в мини-плеере открытой вкладки SoundCloud.
