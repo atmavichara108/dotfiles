@@ -2,7 +2,7 @@
 type: Incident
 id: INC-32
 title: "SoundCloud не воспроизводит звук в Chromium, YouTube работает"
-status: resolved-diagnosis
+status: resolved
 date: 2026-12-16
 ---
 
@@ -10,63 +10,58 @@ date: 2026-12-16
 
 ## Symptom
 
-У владельца в Chromium в SoundCloud нет звука. YouTube воспроизводит звук.
-На самом SoundCloud громкость на максимуме, системный sink не muted.
+В основном Chromium на вкладке SoundCloud не воспроизводился звук.
+Системный sink не был muted, Strawberry был активен.
 
 ## Repro
 
-1. Открыта вкладка SoundCloud с треком (`Stream ... | Listen to music... — Chromium`).
-2. В PipeWire нет никакого sink-input Chromium.
-3. Единственный sink-input: `Strawberry` (`Mute: no`, volume 100%).
-4. Системный sink: `Mute: no`, volume 50%.
-
-Проверка после пробела на странице: Chrome sink-input не появляется.
+1. Открыт основной Chromium с Profile 1 и существующей вкладкой SoundCloud.
+2. До запуска плеера в PipeWire отсутствовал Chromium sink-input.
+3. Системный sink был не muted, громкость 50%.
+4. После запуска мини-плеера кнопкой `Play current` появился sink-input
+   Chromium и загрузились HLS-потоки `cf-hls-media.sndcdn.com`.
 
 ## Root cause
 
-Не установлено на стороне PipeWire/OS: системный звук и mute работают, а
-Chromium сейчас не создает выходной sink для SoundCloud. Следовательно,
-плеер не дошёл до состояния воспроизведения; возможный предмет на стороне
-браузера: tab paused/muted, блокировка плеера страницы или остановлен трек.
+До запуска плеера не создавался аудиопоток SoundCloud в Chromium.
+Таймлайн и видимый индикатор состояния не гарантировали активный media sink:
+страница могла отображать плеер, но трек оставался остановлен.
 
-Системный sink и Strawberry не являются root cause: sink не muted, volume нормальный.
+Системный микшер не был причиной: sink не muted, а YouTube и Strawberry работали.
+Изменение прокси не требуется; SOCKS-прокси остался включённым.
 
 ## Fix
 
-Не изменены настройки ОС и профиля. Для живого проигрывания нужен явно запущенный
-текущей вкладкой поток:
-
-1. Открыть страницу трека в Chrome и нажать Play **прямо в плеере SoundCloud**.
-2. Проверить справа от названия вкладки значок динамика/Audio — не должно быть
-   перечёркнутого динамика или mute-иконки.
-3. В меню вкладки (правый клик) убедиться, что `Mute site`/`Mute tab` не включён.
-4. В SoundCloud нажать на плеер и проверить, что он переходит в состояние Playing
-   (вкл. полоска времени двигается).
-
-Если после нажатия Play Chromium sink-input всё ещё не появляется — это дефект
-самой вкладки/профиля или блокировки, и его надо фиксить перезапуском вкладки,
-профиля или блокировщиком расширений — отдельно от звукового стека.
+Точечно запущен `Play current` в мини-плеере открытой вкладки SoundCloud.
+Профиль и SOCKS-прокси не менялись.
 
 ## Evidence
 
 ```
-pactl list short sink-inputs
-  3531234 ... application.name=Strawberry ... Mute:no
+До запуска:
+  pactl list short sink-inputs
+  3531234 ... application.name=Strawberry
 
-pactl get-sink-mute @DEFAULT_SINK@
+После Play current:
+  3629319 ... application.name=Chromium
   Mute: no
+  Volume: 100%
+  Corked: no
+  title: PsyTo - Summer Sun in Sring - 2015.mp3
 
-pactl get-sink-volume @DEFAULT_SINK@
-  50%
+CDP DOM:
+  Pause current — активное состояние плеера
+  media=[] — SoundCloud использует HLS/WebAudio слой
 
-wmctrl -l
-  Stream ... – Chromium (SoundCloud)
+Network:
+  api-v2.soundcloud.com/media/soundcloud:tracks:.../stream/hls
+  cf-hls-media.sndcdn.com ...
 
-после key=Space на странице: Chromium sink-input не появился
+Chromium process:
+  --proxy-server=socks5://127.0.0.1:10808
 ```
 
 ## Status
 
-`resolved-diagnosis` — системная часть исключена; конкретный плеер-поток не
-запущен, поэтому точечный fix OS не требуется. Смена профиля/вкладки — отдельная
-задача после факта, а не системный миксер.
+`resolved` — в основном Chromium появился активный Chromium sink-input,
+трекинг SOCKS-прокси сохранён, временный браузер не используется.
