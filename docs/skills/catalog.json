@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-12T17:02",
+  "generated": "2026-12-17T11:35",
   "skills": [
     {
       "layer": "global",
@@ -433,5 +433,82 @@
       "path": "~/Projects/dotfiles-tasks/todo-exp-20261020/.opencode/skills/tree-hygiene",
       "target": "/home/rudra/dotfiles/.opencode/skills/tree-hygiene"
     }
-  ]
+  ],
+  "instruments": {
+    "generated_by": "catalog.py (руками не править)",
+    "items": [
+      {
+        "name": "ship-check",
+        "path": "~/dotfiles/tools/goal/ship-check.py",
+        "role": "гейт механики (40 проверок)",
+        "sha256_12": "8f1f182239d6",
+        "in_base": false,
+        "generated": null
+      },
+      {
+        "name": "run-daily",
+        "path": "~/dotfiles/tools/toolbelt/run-daily.py",
+        "role": "единый прогон приборов кафедры",
+        "sha256_12": "132be7125512",
+        "in_base": true,
+        "generated": null
+      },
+      {
+        "name": "canon-cite-check",
+        "path": "~/dotfiles/tools/skills/canon-cite-check.py",
+        "role": "ссылки канона по слоям",
+        "sha256_12": "1e262f1554d4",
+        "in_base": true,
+        "generated": null
+      },
+      {
+        "name": "crm-canon-verify",
+        "path": "~/dotfiles/tools/skills/crm-canon-verify.py",
+        "role": "пять гейтов + selftest",
+        "sha256_12": "cca5888897cf",
+        "in_base": true,
+        "generated": null
+      },
+      {
+        "name": "catalog",
+        "path": "~/dotfiles/tools/skills/catalog.py",
+        "role": "генератор каталога скиллов",
+        "sha256_12": "c91d041712ac",
+        "in_base": false,
+        "generated": null
+      },
+      {
+        "name": "pilot-cut",
+        "path": "~/dotfiles/tools/skills/pilot-cut.py",
+        "role": "срез телеметрии скиллов",
+        "sha256_12": "101bfaaab413",
+        "in_base": true,
+        "generated": null
+      },
+      {
+        "name": "l9-summary",
+        "path": "~/dotfiles/tools/lab/l9-summary.py",
+        "role": "сводка журнала лаборатории",
+        "sha256_12": "1a0bda7c5fef",
+        "in_base": true,
+        "generated": null
+      },
+      {
+        "name": "s9-freeze",
+        "path": "~/dotfiles/tools/skills/s9-freeze.py",
+        "role": "заморозка номеров протокола",
+        "sha256_12": "913ad7a33338",
+        "in_base": true,
+        "generated": null
+      },
+      {
+        "name": "ship-mail",
+        "path": "~/dotfiles/tools/ship-mail/ship-mail.sh",
+        "role": "почта Корабля + ack-свидетельство",
+        "sha256_12": "faefebb434b2",
+        "in_base": true,
+        "generated": null
+      }
+    ]
+  }
 }

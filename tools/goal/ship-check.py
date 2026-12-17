@@ -406,6 +406,69 @@ def check_layers():
     skills_check_bites()
     pilotcut_check_bites()
 
+    # 39-я: канон-ссылки разрешаются (canon-cite-check, инструмент Spellmaster).
+    # Паспорт среза: sha прибора + rc, а не слово «проверено».
+    canon_cite_check_pass()
+
+    # 40-я: канон crm-canon проходит свои пять гейтов (crm-canon-verify).
+    # Инструмент с selftest внутри — его rc и есть факт прогона.
+    crm_canon_verify_pass()
+
+
+def canon_cite_check_pass():
+    """39-я строка: ссылки канона разрешаются — проектный прибор, не слово.
+
+    Аргументы те же, что у ежедневного прогона кафедры (run-daily.py): один
+    исполняемый путь, реестры — из волта. Не совпали rc/ключевая строка — FAIL
+    с выводом инструмента, не тишина.
+    """
+    tool = os.path.join(HOME, "dotfiles/tools/skills/canon-cite-check.py")
+    if not os.path.isfile(tool):
+        add(False, "canon-cite-check запускается (39-я)", "нет инструмента: " + tool)
+        return
+    try:
+        p = subprocess.run(
+            [sys.executable, tool,
+             "--canon", GLOBAL_AGENTS,
+             "--reg-a", os.path.join(HOME, "Projects/OpenCode-Vault/01-Policies/decisions-registry.md"),
+             "--reg-d", os.path.join(HOME, "Projects/OpenCode-Vault/docs/org/decision-registry.md")],
+            capture_output=True, text=True, timeout=180)
+    except Exception as exc:  # noqa: BLE001
+        add(False, "canon-cite-check запускается (39-я)", f"ошибка запуска: {exc}")
+        return
+    out = (p.stdout or "") + (p.stderr or "")
+    ok = p.returncode == 0 and "OK" in out
+    add(ok, "canon-cite-check (39-я)",
+        f"rc={p.returncode}, {_sha12(tool)}" if ok
+        else f"rc={p.returncode}: " + " | ".join(out.strip().splitlines()[-2:]))
+
+
+def crm_canon_verify_pass():
+    """40-я строка: crm-canon-verify PASS — пять гейтов и selftest в одном.
+
+    Паспорт — sha прибора; вердикт — его rc и строка ИТОГ (не слово агента).
+    """
+    tool = os.path.join(HOME, "dotfiles/tools/skills/crm-canon-verify.py")
+    if not os.path.isfile(tool):
+        add(False, "crm-canon-verify PASS (40-я)", "нет инструмента: " + tool)
+        return
+    try:
+        p = subprocess.run([sys.executable, tool], cwd=os.path.join(HOME, "dotfiles"),
+                           capture_output=True, text=True, timeout=300)
+    except Exception as exc:  # noqa: BLE001
+        add(False, "crm-canon-verify PASS (40-я)", f"ошибка запуска: {exc}")
+        return
+    out = (p.stdout or "") + (p.stderr or "")
+    ok = p.returncode == 0 and "ИТОГ: PASS" in out
+    add(ok, "crm-canon-verify PASS (40-я)",
+        f"rc={p.returncode}, {_sha12(tool)}" if ok
+        else f"rc={p.returncode}: " + " | ".join(out.strip().splitlines()[-2:]))
+
+
+def _sha12(path):
+    import hashlib
+    return "sha=" + hashlib.sha256(open(path, "rb").read()).hexdigest()[:12]
+
 
 def shell_gate_violations():
     """Плагины, которые ищут инструмент только по имени "bash".
