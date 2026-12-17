@@ -1639,11 +1639,40 @@ async def amain():
     os.makedirs(os.path.dirname(sock), exist_ok=True)
     server = await asyncio.start_unix_server(broker.handle, path=sock)
     os.chmod(sock, 0o600)
+
+    async def client_supervised() -> None:
+        """Клиент под супервизором: обрыв MTProto не гасит брокер.
+
+        Дефект 17.12 (заявка Рабочей группы): run_until_disconnected() при
+        дисконнекте возвращался → gather завершал и serve_forever, и процесс —
+        systemd рестартил (NRestarts=19+), в окно рестарта сокет отдавал
+        ConnectionReset, а клиенты уходили в прямой Telethon и получали
+        «ключ занят». Теперь переподключаемся с backoff, канал живет.
+        """
+        delay = 2
+        while True:
+            try:
+                await broker.client.run_until_disconnected()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 — не роняем сервер
+                sys.stderr.write(f"tg-broker: клиент отвалился: {e!r}; "
+                                 f"реконнект через {delay} с\n")
+                sys.stderr.flush()
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
+            try:
+                if not broker.client.is_connected():
+                    await broker.client.connect()
+            except Exception as e:  # noqa: BLE001 — повторим на следующем витке
+                sys.stderr.write(f"tg-broker: reconnect: {e!r}\n")
+                sys.stderr.flush()
+
     print(f"tg-broker: сокет {sock} — единственный канал к сессии", flush=True)
     try:
         async with server:
             await asyncio.gather(server.serve_forever(),
-                                 broker.client.run_until_disconnected())
+                                 client_supervised())
     finally:
         await broker.close()
         os.close(lock_fd)
