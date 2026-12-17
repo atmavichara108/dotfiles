@@ -12,6 +12,7 @@ ExecStart=/usr/bin/python3 %h/dotfiles/scripts/.local/bin/permapark-tg-guard.py
 # Адрес зова — только здесь (канон сторожей: умолчаний в коде нет).
 Environment="TG_WAKE_SESSION_TITLE=Рабочая группа PermaPark"
 Environment=TG_OWNER_USER=AllIsMaya
+Environment=TG_GUARD_SWEEP_INTERVAL=15
 Restart=always
 RestartSec=5
 StandardOutput=journal
