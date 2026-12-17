@@ -55,7 +55,11 @@ except Exception:  # noqa: BLE001
     STATE_DIR = os.path.expanduser("~/.local/state/permapark-tg")
 
 JOURNAL = os.path.join(STATE_DIR, "guard-journal.jsonl")
-LASTID_FILE = os.path.join(STATE_DIR, "guard-last-id")
+# Метка и дедуп — с профом: id сообщений живёт в своём чате, а журнал/state —
+# общий каталог. Дефект 17.12 (заявка Рабочей группы): строки eva-профиля
+# (topic 12/25) занимали id 70–83, и чужие сообщения permapark'а с теми же id
+# молча съедались как «repeat», а метка уходила вперёд мимо них.
+LASTID_FILE = os.path.join(STATE_DIR, f"guard-last-id-{PROFILE}")
 PREVIEW = 200
 SERVICE_JSON = os.path.expanduser("~/.config/opencode/service.json")
 OPENCODE_ENDPOINT = os.environ.get("OPENCODE_ENDPOINT", "http://127.0.0.1:49374")
@@ -106,11 +110,12 @@ def journal_append(entry: dict) -> None:
 
 
 def last_id() -> int:
-    """Последний отражённый id: файл состояния, иначе хвост журнала.
+    """Последний отражённый id СВОЕГО профиля: файл состояния, иначе журнал.
 
     Файл нужен, потому что журнал ротируется/читается хвостом: при
     переподключении без него watch начинал с 0 и уже виденное писалось снова
-    (дубли id 41/42/45 — заявка ЦУ 11.12).
+    (дубли id 41/42/45 — заявка ЦУ 11.12). Берём только строки своего профиля:
+    строки другого профиля (эвапсих) не должны двигать нашу метку.
     """
     try:
         with open(LASTID_FILE, encoding="utf-8") as f:
@@ -122,8 +127,20 @@ def last_id() -> int:
     try:
         with open(JOURNAL, encoding="utf-8") as f:
             lines = f.readlines()[-2000:]
-        ids = [json.loads(x).get("id") for x in lines if x.strip()]
-        return max([i for i in ids if isinstance(i, int)], default=0)
+        ids = []
+        for x in lines:
+            if not x.strip():
+                continue
+            try:
+                e = json.loads(x)
+            except Exception:  # noqa: BLE001
+                continue
+            if e.get("profile", PROFILE) != PROFILE:
+                continue
+            mid = e.get("id")
+            if isinstance(mid, int) and mid > 0:
+                ids.append(mid)
+        return max(ids) if ids else 0
     except Exception:  # noqa: BLE001
         return 0
 
@@ -149,21 +166,71 @@ def _current_max_id() -> int:
         return 0
 
 
-def seen_ids() -> set[int]:
-    """id, уже отражённые в журнале (дедуп повторной доставки)."""
-    out: set[int] = set()
+def seen_ids() -> set[tuple[str, int]]:
+    """Пары (профиль, id), уже отражённые в журнале — дедуп повторной доставки.
+
+    Ключ с профом: id сообщения живёт в СВОЁМ чате, а journal общий — без
+    профиля строка другого профиля съедала наше сообщение как «repeat»
+    (дефект 17.12: чужое id 71/73/74 vs наше 71/73/74). Строка без профиля
+    (историческая) ничьих не блокирует: e.get("profile", PROFILE) для своего,
+    для чужого — None, и равенство не сработает.
+    """
+    out: set[tuple[str, int]] = set()
     try:
         with open(JOURNAL, encoding="utf-8") as f:
             for line in f.readlines()[-5000:]:
                 try:
-                    mid = json.loads(line).get("id")
-                    if isinstance(mid, int):
-                        out.add(mid)
+                    e = json.loads(line)
                 except Exception:  # noqa: BLE001
                     continue
+                mid = e.get("id")
+                if isinstance(mid, int) and mid > 0:
+                    out.add((str(e.get("profile") or ""), mid))
     except Exception:  # noqa: BLE001
-        pass
+        return out
     return out
+
+
+def journal_max_id() -> int:
+    """Максимальный id своего профиля в журнале — флор при потере state-файла."""
+    ids = [mid for (prof, mid) in seen_ids() if prof in (PROFILE, "")]
+    return max(ids) if ids else 0
+
+
+def sweep(min_id: int) -> int:
+    """Догон пропущенного через read — не через watch.
+
+    watch фильтрует по min_id на стороне брокера: если метка ушла вперёд
+    (рестарт, потеря state-файла), сообщения ниже неё не придут никогда
+    (дефект 17.12, заявка Рабочей группы: msg 71/73/74 пропали). read читает
+    фактическую историю чата и потому догоняет надёжно; дедуп — тем же SEEN.
+    """
+    cur = int(min_id or 0)
+    logged = 0
+    while True:
+        try:
+            res = bc.call("read", profile=PROFILE, target="chat", limit=50,
+                          min_id=cur, timeout=30)
+        except Exception as e:  # noqa: BLE001 — брокер недоступен
+            sys.stderr.write(f"permapark-tg-guard: sweep read: {e!r}\n")
+            return cur
+        msgs = res.get("messages") or []
+        new = 0
+        for m in msgs:
+            mid = m.get("id")
+            if isinstance(mid, int) and mid > cur:
+                cur = mid
+                new += 1
+                handle_row(m)
+                logged += 1
+        if not new or len(msgs) < 50:
+            break
+    if cur > int(min_id or 0):
+        save_last_id(cur)
+    if logged:
+        print(f"permapark-tg-guard: sweep — догнано событий {logged}, min_id={cur}",
+              flush=True)
+    return cur
 
 
 def _service_token():
@@ -262,7 +329,7 @@ def wake(row: dict) -> tuple[str, str]:
     return "failed", last_err
 
 
-SEEN: set[int] = set()
+SEEN: set[tuple[str, int]] = set()
 REPEATS = {"n": 0}
 
 
@@ -270,17 +337,20 @@ def handle_row(row: dict, probe: bool = False, force_wake: bool = False) -> dict
     """Одна обработка: журнал первым, wake best-effort.
 
     Пустое событие (id=None) — только аудит: будить нечего. Повторная
-    доставка (id уже в журнале) — не пишем и не будим (иначе двойной wake).
+    доставка ((профиль, id) уже в журнале) — не пишем и не будим (иначе
+    двойной wake). Ключ с профом: journal общий, id — свой на чат.
     """
     mid = row.get("id")
     if isinstance(mid, int):
-        if mid in SEEN and not probe:
+        key = (PROFILE, mid)
+        if key in SEEN and not probe:
             REPEATS["n"] += 1
             return {"id": mid, "skipped": "repeat", "wake": "skipped"}
-        SEEN.add(mid)
+        SEEN.add(key)
     entry = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "id": row.get("id"),
+        "profile": PROFILE,
         "topic": row.get("topic"),
         "from": row.get("from"),
         "date": row.get("date"),
@@ -358,6 +428,18 @@ def main(argv: list[str]) -> int:
         entry["control"] = True
         print(json.dumps(entry, ensure_ascii=False))
         return 0 if entry.get("wake") == "ok" else 1
+    if "--sweep" in argv:
+        # Ручной догон пропущенного (заявка Рабочей группы 17.12): read от метки
+        # или от --from N (если метка ушла вперёд и сообщения ниже потеряны).
+        frm = None
+        if "--from" in argv:
+            k = argv.index("--from")
+            frm = int(argv[k + 1]) if k + 1 < len(argv) else None
+        SEEN.update(seen_ids())
+        start = frm if frm is not None else last_id()
+        end = sweep(start)
+        print(f"permapark-tg-guard: sweep разовый: {start} → {end}")
+        return 0
 
     stop = {"v": False}
 
@@ -369,21 +451,35 @@ def main(argv: list[str]) -> int:
 
     min_id = last_id()
     if min_id == 0:
-        # Первый старт сторожа группы: метки ещё нет. Берём текущий максимум
-        # чата — иначе первый же watch(id>0) залил бы историей всю переписку
-        # (и будил бы сессию на каждое старое сообщение).
-        min_id = _current_max_id()
-        save_last_id(min_id)
-        print(f"{PROFILE}-guard: первый старт — метка взята по факту "
-              f"(min_id={min_id}), история не будит", flush=True)
+        # Первый старт сторожа группы: метки ещё нет. Если state-файл потерян,
+        # но журнал есть — флор по журналу, а НЕ по текущему максимусу чата:
+        # прыжок на максимум молча съедал всё между (дефект 17.12: msg 71/73/74).
+        floor = journal_max_id()
+        if floor > 0:
+            min_id = floor
+            save_last_id(min_id)
+            print(f"permapark-tg-guard: state-файл потерян — метка по журналу "
+                  f"(min_id={min_id}), история не будит", flush=True)
+        else:
+            min_id = _current_max_id()
+            save_last_id(min_id)
+            print(f"{PROFILE}-guard: первый старт — метка взята по факту "
+                  f"(min_id={min_id}), история не будит", flush=True)
     SEEN.update(seen_ids())
     print(f"permapark-tg-guard: старт, профиль {PROFILE}, min_id={min_id}, "
           f"журнал {JOURNAL}", flush=True)
+    # Догон при старте: watch фильтрует по min_id на стороне брокера, поэтому
+    # всё, что произошло при мёртвом потоке/рестарте, дочитываем read'м.
+    min_id = sweep(min_id)
+    SWEEP_INTERVAL = int(os.environ.get("TG_GUARD_SWEEP_INTERVAL", "300"))
+    last_sweep = time.time()
+    print(f"permapark-tg-guard: догон на старте завершён, min_id={min_id}, "
+          f"свип каждые {SWEEP_INTERVAL} с", flush=True)
     while not stop["v"]:
+        gen = None
         try:
-            # timeout=5 — «сердцебиение»: блокирующий recv иначе не даёт
-            # выйти по SIGTERM, и systemd убивает процесс по таймауту.
-            for ev in bc.watch(PROFILE, "chat", timeout=5, min_id=min_id):
+            gen = bc.watch(PROFILE, "chat", timeout=5, min_id=min_id)
+            for ev in gen:
                 if stop["v"]:
                     break
                 row = ev.get("row") or {}
@@ -397,11 +493,24 @@ def main(argv: list[str]) -> int:
                 print(f"permapark-tg-guard: id={mid} from={entry.get('from')} "
                       f"wake={entry.get('wake')}", flush=True)
         except TimeoutError:
-            continue  # тишина в чате — норма, проверяем флаг остановки
+            pass  # тишина в чате — норма, проверяем флаг остановки
+        except StopIteration:
+            # поток закрыт брокером (рестарт/обрыв) — пересоздаём, не молчим
+            sys.stderr.write("permapark-tg-guard: watch закрыт — пересоздаю поток\n")
         except Exception as e:  # noqa: BLE001 — брокер недоступен: fail-open
             sys.stderr.write(f"permapark-tg-guard: брокер: {e!r}; повтор через 5 с\n")
+        finally:
+            if gen is not None:
+                try:
+                    gen.close()
+                except Exception:  # noqa: BLE001
+                    pass
         if stop["v"]:
             break
+        # Периодический догон: даже если watch мёртв, read ловит сообщения.
+        if time.time() - last_sweep >= SWEEP_INTERVAL:
+            min_id = sweep(min_id)
+            last_sweep = time.time()
         time.sleep(5)
     print("permapark-tg-guard: остановлен", flush=True)
     return 0
