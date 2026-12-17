@@ -81,6 +81,48 @@ def symlinked_copies():
     return out
 
 
+
+INSTRUMENTS = [
+    ("ship-check", "tools/goal/ship-check.py", "гейт механики (40 проверок)"),
+    ("run-daily", "tools/toolbelt/run-daily.py", "единый прогон приборов кафедры"),
+    ("canon-cite-check", "tools/skills/canon-cite-check.py", "ссылки канона по слоям"),
+    ("crm-canon-verify", "tools/skills/crm-canon-verify.py", "пять гейтов + selftest"),
+    ("catalog", "tools/skills/catalog.py", "генератор каталога скиллов"),
+    ("pilot-cut", "tools/skills/pilot-cut.py", "срез телеметрии скиллов"),
+    ("l9-summary", "tools/lab/l9-summary.py", "сводка журнала лаборатории"),
+    ("s9-freeze", "tools/skills/s9-freeze.py", "заморозка номеров протокола"),
+    ("ship-mail", "tools/ship-mail/ship-mail.sh", "почта Корабля + ack-свидетельство"),
+]
+
+
+def in_base(rel: str, disk_sha: str) -> bool:
+    """in_base — ФАКТ «есть в origin/main», а не «файл существует» (Служитель 17.12).
+
+    Проверка через `git cat-file -e origin/main:<путь>`; сеть не нужна, origin
+    уже fetched. Пустое значение вслух не считается «в базе».
+    """
+    p = subprocess.run(["git", "-C", os.path.join(HOME, "dotfiles"), "show",
+                        f"origin/main:{rel}"], capture_output=True)
+    if p.returncode != 0:
+        return False
+    return hashlib.sha256(p.stdout).hexdigest()[:12] == disk_sha
+
+
+def instruments():
+    """Приборы кафедры: sha на момент прогона — паспорт, не слово (Р-Д-099)."""
+    import hashlib
+    out = []
+    for name, rel, role in INSTRUMENTS:
+        path = os.path.join(HOME, "dotfiles", rel)
+        h = None
+        if os.path.isfile(path):
+            h = hashlib.sha256(open(path, "rb").read()).hexdigest()[:12]
+        out.append({"name": name, "path": rel.replace("tools/", "~/dotfiles/tools/"),
+                    "role": role, "sha256_12": h or "нет файла",
+                    "in_base": in_base(rel, h or ""),
+                    "generated": None})
+    return out
+
 def main():
     skills, layers_count = [], {}
     for layer, root, scope in LAYERS:
@@ -103,7 +145,9 @@ def main():
     cat = {"generated": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M%z"),
            "skills": skills, "layers": layers_count,
            "declarations_source": DECLARATIONS if decl else None,
-           "symlinked_copies": symlinked_copies()}
+           "symlinked_copies": symlinked_copies(),
+           "instruments": {"generated_by": "catalog.py (руками не править)",
+                           "items": instruments()}}
     os.makedirs("docs/skills", exist_ok=True)
     with open("docs/skills/catalog.json", "w", encoding="utf-8") as f:
         json.dump(cat, f, ensure_ascii=False, indent=2)
@@ -127,6 +171,13 @@ def main():
         lines.append(f"| {s['layer']} | `{s['name']}` | {s['status']} | {s['owner']} "
                      f"| {s['description'][:80]} | `{s['sha256_12']}` | {s['size']} "
                      f"| {s['last_commit']} |")
+    lines += ["", "## Инструменты (приборы кафедры)",
+              "",
+              "| прибор | путь | роль | sha256/12 |",
+              "|---|---|---|---|"]
+    for i in cat["instruments"]["items"]:
+        lines.append(f"| `{i['name']}` | `{i['path']}` | {i['role']} | "
+                     f"`{i['sha256_12']}` |")
     if cat["symlinked_copies"]:
         lines += ["", "## Ссылки вместо копий (мёртвые проекты)", ""]
         for c in cat["symlinked_copies"]:
