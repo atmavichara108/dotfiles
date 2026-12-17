@@ -37,10 +37,34 @@ BLOCK_TEXT = (
 )
 
 
+def _nearest_existing(path: Path) -> Path | None:
+    """Ближайший существующий предок (путь может быть ещё не создан).
+
+    Дефект 17.12 (репро СБ): git -C <несуществующий путь> выдаёт ошибку, и
+    первый файл в новом подкаталоге любого проекта получал ложный BLOCK.
+    """
+    cur = path
+    while True:
+        try:
+            if cur.exists():
+                return cur
+        except OSError:
+            return None
+        if cur.parent == cur:
+            return None
+        cur = cur.parent
+
+
 def _is_git_repo(path: Path) -> bool:
+    """Путь внутри репозитория владельца? Спрашиваем git про ближайший
+    существующий предок: подъём проверяет РЕПО-принадлежность (не «есть ли
+    AGENTS.md» — правило C4 не ослабляется)."""
+    ancestor = _nearest_existing(path)
+    if ancestor is None:
+        return False
     try:
         r = subprocess.run(
-            ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+            ["git", "-C", str(ancestor), "rev-parse", "--show-toplevel"],
             capture_output=True, text=True, timeout=5,
         )
         return r.returncode == 0
@@ -170,11 +194,23 @@ def selftest() -> int:
             r3["verdict"],
         ))
 
+    # Сценарий 4 (фикстура СБ «а»): репозиторий владельца → ещё не созданный
+    # подкаталог → ALLOW. Дефект 17.12: git на несуществующем пути давал
+    # ложный BLOCK на первом файле в новом каталоге проекта.
+    with tempfile.TemporaryDirectory(prefix="agents-guard-newsub-") as td4:
+        subprocess.run(["git", "init", "-q", td4], capture_output=True, timeout=10)
+        r4 = check(Path(td4) / "новый-каталог" / "файл.py")
+        results.append((
+            "4 репо → несуществующий подкаталог → ALLOW",
+            r4["verdict"] == "ALLOW" and r4["reason"] == "репозиторий владельца",
+            r4["verdict"],
+        ))
+
     ok = True
     for name, passed, got in results:
         print(f"{'PASS' if passed else 'FAIL'} · {name} (got {got})")
         ok = ok and passed
-    print("SELFTEST:", "PASS 3/3" if ok else "FAIL")
+    print("SELFTEST:", f"PASS {sum(1 for _,p,_ in results if p)}/{len(results)}" if ok else "FAIL")
     return 0 if ok else 1
 
 
