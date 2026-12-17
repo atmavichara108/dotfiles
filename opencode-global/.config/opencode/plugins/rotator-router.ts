@@ -294,6 +294,38 @@ function attachmentsOf(admitted: Admission, provider: string, model: string): bo
   return admitted.get(`${provider}\u0000${model}`)?.attachments === true
 }
 
+// Режим рассуждения (variant) живёт в ModelRef.variant: low/medium/high/max и т.п.
+// Дефект 17.12: плагин переключал модель, передавая только provider/model, — variant
+// сбрасывался на дефолт, и владельцу приходилось вручную выставлять уровень
+// рассуждения в каждой сессии. Лечение: нести variant с прежней модели, но ТОЛЬКО
+// если новая модель его поддерживает (иначе клиент может отклонить запрос).
+// Словари вариантов неизменны внутри процесса — читаем один раз, лениво.
+const variantsCache = new Map<string, string[]>()
+function variantsOf(ctx: any, provider: string, model: string): string[] | null {
+  const key = `${provider}\u0000${model}`
+  const cached = variantsCache.get(key)
+  if (cached) return cached
+  try {
+    const list = ctx?.model?.list?.(provider) ?? []
+    const info = Array.isArray(list) ? list.find((m: any) => m?.id === model || m?.modelID === model) : null
+    const variants = Array.isArray(info?.variants) ? info.variants.map((v: any) => String(v?.id ?? v)) : null
+    if (variants) variantsCache.set(key, variants)
+    return variants
+  } catch {
+    return null
+  }
+}
+
+function pickVariant(ctx: any, fromProvider: string | null, fromModel: string | null,
+                     fromVariant: string | null, toProvider: string, toModel: string): string | undefined {
+  if (!fromVariant) return undefined
+  // та же модель — variant и так её собственный
+  if (fromProvider === toProvider && fromModel === toModel) return fromVariant
+  const target = variantsOf(ctx, toProvider, toModel)
+  if (target && !target.includes(fromVariant)) return undefined  // новой модели такой режим недоступен
+  return fromVariant
+}
+
 function poolEnabled(): (provider: string, model: string) => boolean {
   const d = readJson(join(ROUTING_DIR, "pool.json"))
   const providers: any = d?.providers ?? {}
@@ -494,11 +526,13 @@ export default Plugin.define({
         const role = await sessionRole(sessionID)
         let fromProvider: string | null = null
         let fromModel: string | null = null
+        let fromVariant: string | null = null
         let fromAgent = ""
         try {
           const st0 = await ctx.session.get({ sessionID })
           fromProvider = st0?.model?.providerID ?? null
           fromModel = st0?.model?.id ?? null
+          fromVariant = st0?.model?.variant ?? null
           fromAgent = String(st0?.agent ?? "")
         } catch {}
         const isRoleClass = ROLE_CLASSES.has(role)
@@ -599,15 +633,17 @@ export default Plugin.define({
         // sticky: первый выбор — offset (не 0), дальше failover идёт по list[index+1]
         sessionState.set(sessionID, { role: cls, index: pickedIndex, prev: prevModel, vision: wantVision })
         persist()
+        const carryVariant = pickVariant(ctx, fromProvider, fromModel, fromVariant, pick.provider, pick.model)
         await ctx.session.switchModel({
           sessionID,
-          model: { providerID: pick.provider, id: pick.model },
+          model: { providerID: pick.provider, id: pick.model, ...(carryVariant ? { variant: carryVariant } : {}) },
         })
         journal({
           ts: Math.floor(Date.now() / 1000), session_id: sessionID,
           agent: role, class: cls, role, from_provider: fromProvider,
-          from_model: fromModel, to_provider: pick.provider,
-          to_model: pick.model, reason: "prompt-class",
+          from_model: fromModel, from_variant: fromVariant,
+          to_provider: pick.provider,
+          to_model: pick.model, to_variant: carryVariant ?? null, reason: "prompt-class",
           pick: "hash", offset, agent_key: agentKey,
           need_tokens: needTokens, ctx_now: ctxNow,
           ctx_pick: contextOf(admitted, pick.provider, pick.model),
@@ -667,6 +703,11 @@ export default Plugin.define({
         const sessionID = String(ev.sessionID ?? "")
         const st = sessionID ? sessionState.get(sessionID) : undefined
         if (!sessionID || !st || !routing) return
+        // Текущая модель сессии — общий шаг для обеих веток (откат и failover).
+        const cur = asRecord(ev.model)
+        const curProvider = String(cur.providerID ?? "")
+        const curModel = String(cur.id ?? "")
+        const curVariant = (cur.variant ?? null) as string | null
         // Дневной лимит/429: откат на модель до переключения + карантин до сброса
         const errText = String(ev.error?.message ?? ev.error ?? ev.message ?? "")
         const failClass = classifyFailure(errText)
@@ -674,9 +715,6 @@ export default Plugin.define({
         const limitHit = failClass === "rate_limit" || failClass === "spend_cap"
         const prev = st.prev
         if (limitHit && prev) {
-          const cur = asRecord(ev.model)
-          const curProvider = String(cur.providerID ?? "")
-          const curModel = String(cur.id ?? "")
           let needNow = 0
           try { needNow = await sessionNeed(ctx, sessionID) } catch {}
           if (curProvider && curModel) {
@@ -724,9 +762,6 @@ export default Plugin.define({
         // упадёт в компакцию (п.42). Берём следующего кандидата, который влезает.
         let needTokens = 0
         try { needTokens = await sessionNeed(ctx, sessionID) } catch {}
-        const cur = asRecord(ev.model)
-        const curProvider = String(cur.providerID ?? "")
-        const curModel = String(cur.id ?? "")
         const ctxNow = curProvider && curModel ? contextOf(admitted, curProvider, curModel) : null
         const next = list
           .slice(st.index + 1)
@@ -738,9 +773,10 @@ export default Plugin.define({
           st.index = list.indexOf(next)
           sessionState.set(sessionID, st)
           persist()
-          await ctx.session.switchModel({
+          const carryVariant = pickVariant(ctx, curProvider, curModel, curVariant, next.provider, next.model)
+        await ctx.session.switchModel({
             sessionID,
-            model: { providerID: next.provider, id: next.model },
+            model: { providerID: next.provider, id: next.model, ...(carryVariant ? { variant: carryVariant } : {}) },
           })
           ev.decision = { retry: true, delay: 0 }
           journal({
