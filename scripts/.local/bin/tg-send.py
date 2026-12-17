@@ -28,6 +28,7 @@ import os
 import re
 import sys
 import asyncio
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tg_profile  # noqa: E402
@@ -182,28 +183,15 @@ def main(argv):
     # (chat_scope) объявляет его в group_default — ID не секрет.
     group = env.get(_PROFILE["group_key"], "") or _PROFILE.get("group_default", "") or _PROFILE.get("group_default", "")
     proxy = tg_profile.parse_proxy(env.get("TG_PROXY", ""))
-    if not api_id or not api_hash or not group:
-        if not dry:
-            sys.exit(f"tg-send: заполни TG_API_ID/TG_API_HASH/{_PROFILE['group_key']} "
-                     f"в {ENV_FILE}")
+    if (not api_id or not api_hash or not group) and dry:
         # dry-run: env может быть не создан (профиль dv до шага владельца) —
         # placeholder группы из профиля, секретов нет, сеть не нужна
         tg_profile.journal_append({"action": "dry-run-noenv", "topic": topic,
                                    "reason": "env-missing-placeholder"})
-    if not os.path.exists(SESSION) or os.path.getsize(SESSION) == 0:
-        sys.exit("tg-bridge: нет действующей сессии " + SESSION + " — "
-                 "сначала вход: tg-login.py (профиль " + _PROFILE["name"]
-                 + "); пустой файл сессии убери, если появился")
-    try:
-        from telethon import TelegramClient
-    except ImportError:
-        sys.exit("tg-send: нет telethon (владелец ставит: pip install --user telethon)")
-    try:
-        import python_socks  # noqa: F401  (нужен telethon для TG_PROXY)
-    except ImportError:
-        if proxy is not None:
-            sys.exit("tg-send: задан TG_PROXY, но нет python-socks "
-                     "(владелец ставит: pip install --user 'python-socks[asyncio]')")
+    # Живой путь: ключи и файл сессии нужны ТОЛЬКО для fallback-коннекта.
+    # Пока брокер жив, они не нужны вовсе (дефект 14.12: проверки стояли до
+    # брокера и убивали профили без секретов в env — eva, hr). Валидация —
+    # в fallback-ветке send().
 
     # Разбор разметки ДО сети: dry-run и фолбэк полностью офлайн.
     wire, entities, warning = build_message(text, fmt)
@@ -221,14 +209,44 @@ def main(argv):
         # Брокер — единственный владелец ключа. Пока он поднят, отправка идёт
         # через него; прямой коннект к сессии запрещён (второй потребитель
         # ключа убивает вход навсегда — AuthKeyDuplicated).
+        # Окно рестарта брокера (ConnectionReset/сокет исчезает) — ретраим
+        # брокер с паузой, а не падаем в прямой клиент: прямой коннект получает
+        # «ключ занят» от супервизора брокера и теряет отправку (дефект 17.12,
+        # заявка Рабочей группы: msg 83 ушёл только со второй попытки вручную).
         try:
             import tg_broker_client
-            broker_up = tg_broker_client.available()
         except Exception:  # noqa: BLE001
             tg_broker_client = None
-            broker_up = False
-        if broker_up:
-            chat_scope = bool(_PROFILE.get("chat_scope"))
+
+        def broker_send() -> dict | None:
+            if tg_broker_client is None:
+                return None
+            pauses = [0, 5, 15]
+            last = "нет модуля брокера"
+            for i, pause in enumerate(pauses, 1):
+                try:
+                    if tg_broker_client.available():
+                        last = "брокер отказал"
+                        res = tg_broker_client.call(
+                            "send", profile=_PROFILE["name"], target=target,
+                            text=wire, entities=ents, reply_to=reply_to)
+                        if res.get("ok"):
+                            return res
+                        last = str(res.get("error"))
+                    else:
+                        last = "сокет брокера недоступен"
+                except Exception as e:  # noqa: BLE001 — reset/refuse: ретрай
+                    last = repr(e)
+                if i < len(pauses):
+                    sys.stderr.write(
+                        f"tg-send: {last}; повтор брокера {i}/{len(pauses)-1} "
+                        f"через {pause} с\n")
+                    time.sleep(pause)
+            sys.stderr.write(f"tg-send: брокер не ответил после "
+                             f"{len(pauses)} попыток ({last})\n")
+            return None
+
+        if tg_broker_client is not None:
             target = topic if topic is not None else "chat"
             if topic is not None:
                 tp = tg_broker_client.call("topics", profile=_PROFILE["name"])
@@ -242,11 +260,11 @@ def main(argv):
             scope_txt = f"topic={topic}" if topic is not None else "chat"
             if reply_to is not None:
                 scope_txt += f" reply_to={reply_to}"
-            res = tg_broker_client.call("send", profile=_PROFILE["name"],
-                                        target=target, text=wire,
-                                        entities=ents, reply_to=reply_to)
-            if not res.get("ok"):
-                sys.exit(f"tg-send: брокер отказал: {res.get('error')}")
+            res = broker_send()
+            if res is None:
+                sys.exit("tg-send: брокер недоступен после ретраев — прямой "
+                         "коннект запрещён (ключ у брокера); почини брокер "
+                         "(systemctl --user restart tg-broker) и повтори")
             print(f"tg-send: ok id={res.get('id')} {scope_txt} (через брокер)")
             tg_profile.journal_append({"action": "sent", "topic": topic,
                                        "reply_to": reply_to,
@@ -254,6 +272,28 @@ def main(argv):
                                        "via": "broker",
                                        "text_preview": tg_profile.preview(text)})
             return
+
+        # Fallback-ветка: только здесь нужны ключ, файл сессии и telethon.
+        # При живом брокере они не нужны вовсе (дефект 14.12: проверки стояли
+        # до брокера и убивали профили без секретов в env — eva, hr).
+        if not api_id or not api_hash or not group:
+            sys.exit(f"tg-send: fallback отключён — нет TG_API_ID/TG_API_HASH/"
+                     f"{_PROFILE['group_key']} в {ENV_FILE}; почини брокер "
+                     "(systemctl --user restart tg-broker) и отправляй через него")
+        if not os.path.exists(SESSION) or os.path.getsize(SESSION) == 0:
+            sys.exit("tg-bridge: нет действующей сессии " + SESSION + " — "
+                     "сначала вход: tg-login.py (профиль " + _PROFILE["name"]
+                     + "); пустой файл сессии убери, если появился")
+        try:
+            from telethon import TelegramClient
+        except ImportError:
+            sys.exit("tg-send: нет telethon (владелец ставит: pip install --user telethon)")
+        try:
+            import python_socks  # noqa: F401  (нужен telethon для TG_PROXY)
+        except ImportError:
+            if proxy is not None:
+                sys.exit("tg-send: задан TG_PROXY, но нет python-socks "
+                         "(владелец ставит: pip install --user 'python-socks[asyncio]')")
 
         # один вход на аккаунт: второй одновременный коннект убивает ключ
         _key_lock_fd = tg_profile.lock_key(SESSION)

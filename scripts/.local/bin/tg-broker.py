@@ -57,8 +57,11 @@ HOST_DOWNLOAD_EXT = (".appimage", ".exe", ".msi", ".dmg", ".pkg", ".zip",
                      ".tgz", ".tar.gz", ".deb", ".pacman", ".7z", ".rar",
                      ".sha256", ".sig")
 # Проектные документы (ЦУ 11.12): дорожная карта и КП приходят pdf/docx/xlsx.
+# .epub — 14.12 (мандат ЦУ izz-tg-download-epub-1214): заказчица прислала книгу
+# в EPUB; epub — это zip-контейнер (application/epub+zip), а .zip уже в списке,
+# так что нового класса риска нет: те же проверки имени/пути/лимита.
 PROJECT_DOC_EXT = (".pdf", ".docx", ".xlsx", ".csv", ".md", ".txt",
-                   ".png", ".jpg", ".jpeg", ".zip")
+                   ".png", ".jpg", ".jpeg", ".zip", ".epub")
 # Каталог проектных материалов и группа, для которой он разрешён (одна пара).
 PROJECT_SOURCES = os.path.expanduser(
     os.environ.get("TG_PROJECT_SOURCES", "~/Projects/permapark/data/sources"))
@@ -838,8 +841,17 @@ class Broker:
             except Exception:  # noqa: BLE001 — наблюдение вспомогательное
                 pass
             return {"ok": True, "count": len(out), "messages": out}
-        # адрес + топик: конкретный топик именно этой группы (а не профиля)
-        if topic is not None and target not in (None, "", "chat"):
+        # адрес + топик: конкретный топик именно этой группы (а не профиля).
+        # Для профиля с фиксированным чатом (chat_scope) target — это НОМЕР
+        # ТОПИКА, а не адрес: дефект 14.12 — tg-read кладёт номер топика и в
+        # topic, и в target, и ветка resolve(target) падала с «не найдена
+        # сущность PeerUser(12)». Адрес = не-цифровой или id чата (>100 000).
+        is_addr = target not in (None, "", "chat") and not (
+            # порог из _check_topic: номер топика малое число, id чата огромное
+            str(target).strip().lstrip("-").isdigit()
+            and abs(int(str(target).strip())) <= 100_000
+        )
+        if topic is not None and is_addr:
             info = await self.resolve(target)
             ent = await self.client.get_entity(int(info["id"]))
             from telethon.tl.functions.messages import GetForumTopicsRequest
@@ -955,7 +967,7 @@ class Broker:
                 or doc_ext in PROJECT_DOC_EXT):
             raise ValueError(
                 f"тип {mime or 'unknown'} вне белого списка "
-                "(image/*, application/pdf, pdf/docx/xlsx/csv/md/txt/png/jpg/zip) — отказ")
+                "(image/*, application/pdf, pdf/docx/xlsx/csv/md/txt/png/jpg/zip/epub) — отказ")
         if known_size and known_size > DOWNLOAD_MAX_BYTES:
             raise ValueError(
                 f"файл {known_size} байт больше лимита "
@@ -1156,6 +1168,37 @@ class Broker:
                   "accepted")
         return {"ok": True, "id": sent.id, "topic": None,
                 "target": target if prof.get("targeted") else None}
+
+    async def send_dm(self, profile, target, text, entities=None):
+        """Личное сообщение — только из белого списка профиля (dm_allow).
+
+        Заявка рабочей группы 12.12: ссылку с токеном нельзя класть в группу,
+        а брокер умел только топики. Гейт до сети: цель вне списка — отказ.
+        """
+        prof = self._prof(profile)
+        allow = {str(a).lower().lstrip("@") for a in (prof.get("dm_allow") or [])}
+        if not allow:
+            raise ValueError(f"профиль {prof['name']}: личные сообщения не разрешены")
+        who = str(target or "").strip().lstrip("@")
+        if not who:
+            raise ValueError("target обязателен (@username из белого списка)")
+        if who.lower() not in allow:
+            raise ValueError(
+                f"профиль {prof['name']}: личные сообщения только {sorted(allow)} — "
+                f"отказ без сети")
+        if not (text or "").strip():
+            raise ValueError("пустой текст — нечего отправлять")
+        try:
+            ent = await self.client.get_entity(who)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"не удалось разрешить адресата {who!r}: "
+                             f"{type(exc).__name__}: {exc}")
+        objs = _entities_from_dicts(entities)
+        sent = await self.client.send_message(ent, text, parse_mode=None,
+                                              formatting_entities=objs)
+        _sent_log(prof, who, "send_dm", "ok", getattr(sent, "id", None), "accepted")
+        self._inc_send_counter(prof)
+        return {"ok": True, "id": sent.id, "dm": True, "target": who}
 
     async def send_file(self, profile, target, path, caption=None):
         prof = self._prof(profile)
@@ -1482,6 +1525,7 @@ class Broker:
                          "limit", "min_id"},
                 "send": {"op", "profile", "target", "chat", "address", "text",
                          "entities", "reply_to", "reply_inbound"},
+                "send_dm": {"op", "profile", "target", "text", "entities"},
                 "send_file": {"op", "profile", "target", "chat", "address",
                               "path", "caption"},
                 "chat_info": {"op", "profile", "target", "chat", "address"},
@@ -1538,6 +1582,9 @@ class Broker:
                                       req.get("entities"),
                                       req.get("reply_to"),
                                       req.get("reply_inbound"))
+            elif op == "send_dm":
+                res = await self.send_dm(profile, target, req.get("text", ""),
+                                         req.get("entities"))
             elif op == "send_file":
                 res = await self.send_file(profile, target,
                                            req.get("path", ""),
@@ -1592,11 +1639,40 @@ async def amain():
     os.makedirs(os.path.dirname(sock), exist_ok=True)
     server = await asyncio.start_unix_server(broker.handle, path=sock)
     os.chmod(sock, 0o600)
+
+    async def client_supervised() -> None:
+        """Клиент под супервизором: обрыв MTProto не гасит брокер.
+
+        Дефект 17.12 (заявка Рабочей группы): run_until_disconnected() при
+        дисконнекте возвращался → gather завершал и serve_forever, и процесс —
+        systemd рестартил (NRestarts=19+), в окно рестарта сокет отдавал
+        ConnectionReset, а клиенты уходили в прямой Telethon и получали
+        «ключ занят». Теперь переподключаемся с backoff, канал живет.
+        """
+        delay = 2
+        while True:
+            try:
+                await broker.client.run_until_disconnected()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 — не роняем сервер
+                sys.stderr.write(f"tg-broker: клиент отвалился: {e!r}; "
+                                 f"реконнект через {delay} с\n")
+                sys.stderr.flush()
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
+            try:
+                if not broker.client.is_connected():
+                    await broker.client.connect()
+            except Exception as e:  # noqa: BLE001 — повторим на следующем витке
+                sys.stderr.write(f"tg-broker: reconnect: {e!r}\n")
+                sys.stderr.flush()
+
     print(f"tg-broker: сокет {sock} — единственный канал к сессии", flush=True)
     try:
         async with server:
             await asyncio.gather(server.serve_forever(),
-                                 broker.client.run_until_disconnected())
+                                 client_supervised())
     finally:
         await broker.close()
         os.close(lock_fd)
