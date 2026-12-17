@@ -26,6 +26,7 @@ permapark), TG_GUARD_UNIT, TG_WAKE_SESSION_ID/TITLE, TG_OWNER_USER. Один с�
 from __future__ import annotations
 
 import base64
+import fcntl
 import json
 import os
 import signal
@@ -52,14 +53,21 @@ try:
     _ENV_PATH, _SESSION_PATH, STATE_DIR = _tp.paths(_PROF)
 except Exception:  # noqa: BLE001
     CHAT_ID = ""
-    STATE_DIR = os.path.expanduser("~/.local/state/permapark-tg")
+    # Fallback — СВОЙ каталог на профиль, не общий: дефект 17.12 (смотритель
+    # PermaPark): прогоны eva с упавшим резолвом путей писали в журнал
+    # permapark и отравляли его чужими id. Теперь мина не возвращается.
+    STATE_DIR = os.path.expanduser(f"~/.local/state/{PROFILE}-tg")
+
+# Ключ дедупа — (chat_id, message_id): id сообщений в Telegram по-чатные
+# (слово владельца 17.12 через смотрителя PermaStar: «единообразно и
+# мгновенно»), дедуп по голому id давал межчатовые коллизии.
+CHAT_KEY = CHAT_ID or PROFILE
 
 JOURNAL = os.path.join(STATE_DIR, "guard-journal.jsonl")
-# Метка и дедуп — с профом: id сообщений живёт в своём чате, а журнал/state —
-# общий каталог. Дефект 17.12 (заявка Рабочей группы): строки eva-профиля
-# (topic 12/25) занимали id 70–83, и чужие сообщения permapark'а с теми же id
-# молча съедались как «repeat», а метка уходила вперёд мимо них.
-LASTID_FILE = os.path.join(STATE_DIR, f"guard-last-id-{PROFILE}")
+# Метка и дедуп — с чатом: journal общий, id — свой на чат. Дефект 17.12
+# (заявка Рабочей группы): строки eva-профиля (topic 12/25) занимали id 70–83,
+# и чужие сообщения permapark'а с теми же id молча съедались как «repeat».
+LASTID_FILE = os.path.join(STATE_DIR, f"guard-last-id-{CHAT_KEY}")
 PREVIEW = 200
 SERVICE_JSON = os.path.expanduser("~/.config/opencode/service.json")
 OPENCODE_ENDPOINT = os.environ.get("OPENCODE_ENDPOINT", "http://127.0.0.1:49374")
@@ -135,7 +143,7 @@ def last_id() -> int:
                 e = json.loads(x)
             except Exception:  # noqa: BLE001
                 continue
-            if e.get("profile", PROFILE) != PROFILE:
+            if e.get("chat", CHAT_KEY) != CHAT_KEY:
                 continue
             mid = e.get("id")
             if isinstance(mid, int) and mid > 0:
@@ -167,7 +175,7 @@ def _current_max_id() -> int:
 
 
 def seen_ids() -> set[tuple[str, int]]:
-    """Пары (профиль, id), уже отражённые в журнале — дедуп повторной доставки.
+    """Пары (чат, id), уже отражённые в журнале — дедуп повторной доставки.
 
     Ключ с профом: id сообщения живёт в СВОЁМ чате, а journal общий — без
     профиля строка другого профиля съедала наше сообщение как «repeat»
@@ -185,15 +193,15 @@ def seen_ids() -> set[tuple[str, int]]:
                     continue
                 mid = e.get("id")
                 if isinstance(mid, int) and mid > 0:
-                    out.add((str(e.get("profile") or ""), mid))
+                    out.add((str(e.get("chat") or ""), mid))
     except Exception:  # noqa: BLE001
         return out
     return out
 
 
 def journal_max_id() -> int:
-    """Максимальный id своего профиля в журнале — флор при потере state-файла."""
-    ids = [mid for (prof, mid) in seen_ids() if prof in (PROFILE, "")]
+    """Максимальный id своего чата в журнале — флор при потере state-файла."""
+    ids = [mid for (chat, mid) in seen_ids() if chat in (CHAT_KEY, "")]
     return max(ids) if ids else 0
 
 
@@ -342,7 +350,7 @@ def handle_row(row: dict, probe: bool = False, force_wake: bool = False) -> dict
     """
     mid = row.get("id")
     if isinstance(mid, int):
-        key = (PROFILE, mid)
+        key = (CHAT_KEY, mid)
         if key in SEEN and not probe:
             REPEATS["n"] += 1
             return {"id": mid, "skipped": "repeat", "wake": "skipped"}
@@ -350,7 +358,7 @@ def handle_row(row: dict, probe: bool = False, force_wake: bool = False) -> dict
     entry = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "id": row.get("id"),
-        "profile": PROFILE,
+        "chat": CHAT_KEY,
         "topic": row.get("topic"),
         "from": row.get("from"),
         "date": row.get("date"),
@@ -448,6 +456,17 @@ def main(argv: list[str]) -> int:
 
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
+
+    # single-instance: два сторожа одного чата дают двойной watch-поток и
+    # двойную запись в журнал (дефект 17.12, смотритель PermaPark: сирота
+    # от 16.12 жил рядом с systemd-процессом). fcntl-flock — второй выходит.
+    _lock_fd = os.open(os.path.join(STATE_DIR, f"guard-lock-{CHAT_KEY}"),
+                       os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(f"permapark-tg-guard: уже запущен (lock {CHAT_KEY}) — "
+                 f"второй экземпляр выходит")
 
     min_id = last_id()
     if min_id == 0:
