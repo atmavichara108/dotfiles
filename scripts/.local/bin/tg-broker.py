@@ -1381,7 +1381,7 @@ class Broker:
         except Exception:  # noqa: BLE001 — счётчик вспомогательный
             pass
 
-    async def watch(self, writer, profile, target, min_id=0):
+    async def watch(self, reader, writer, profile, target, min_id=0):
         prof = self._prof(profile)
         if prof.get("targeted"):
             # hr: нет привязанного чата — поток событий недоступен,
@@ -1397,6 +1397,18 @@ class Broker:
         queue: asyncio.Queue = asyncio.Queue()
         self.subscribers.append((profile, queue))
         catchup_max = 0
+        # Дефект 18.12 (EMFILE, Errno 24): клиент, закрывший сокет (сторож с
+        # timeout=5 пересоздаёт watch каждые 5 с), не давал серверу выйти из
+        # queue.get() — asyncio-поток на EOF сам сокет не закрывает, handler
+        # висел вечно, fd капали до 1024. Читаем peer: EOF → eof_task готов.
+        async def _drain_peer():
+            try:
+                while await reader.read(1024):
+                    pass
+            except Exception:  # noqa: BLE001
+                pass
+
+        eof_task = asyncio.create_task(_drain_peer())
         try:
             # Догон пропущенного (инцидент 02.12: обрыв потока/рестарт давали
             # тишину без ошибки — live-очередь сама gap не заполняет).
@@ -1424,8 +1436,14 @@ class Broker:
                          "error": repr(exc)}, ensure_ascii=False)
                         + "\n").encode())
                     await writer.drain()
-            while True:
-                item = await queue.get()
+            while not eof_task.done():
+                get_task = asyncio.create_task(queue.get())
+                await asyncio.wait({get_task, eof_task},
+                                   return_when=asyncio.FIRST_COMPLETED)
+                if eof_task.done():
+                    get_task.cancel()
+                    break
+                item = get_task.result()
                 if catchup_max:
                     mid = (item.get("row") or {}).get("id")
                     if isinstance(mid, int) and mid <= catchup_max:
@@ -1433,6 +1451,8 @@ class Broker:
                 writer.write((json.dumps(item, ensure_ascii=False) + "\n").encode())
                 await writer.drain()
         finally:
+            if not eof_task.done():
+                eof_task.cancel()
             try:
                 self.subscribers.remove((profile, queue))
             except ValueError:
@@ -1600,7 +1620,7 @@ class Broker:
                     profile, target,
                     req.get("message_id") or req.get("id"))
             elif op == "watch":
-                await self.watch(writer, profile, target,
+                await self.watch(reader, writer, profile, target,
                                  req.get("min_id", 0))
                 return
             else:
@@ -1617,6 +1637,7 @@ class Broker:
         finally:
             try:
                 writer.close()
+                await writer.wait_closed()
             except Exception:  # noqa: BLE001
                 pass
 
