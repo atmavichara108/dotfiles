@@ -177,6 +177,19 @@ async function gitDirOf(directory: string): Promise<string | null> {
   return null
 }
 
+// TTL замка: мёртвая сессия не запирает дерево навсегда (заявка ЦУ 17.12,
+// addendum СБ: «readProjectLock не имеет TTL — замок ушедшей сессии блокирует
+// всех»). Возраст замка (ts) старше TTL → замок игнорируется + строка в лог;
+// замок без ts — считаем живым (fail-safe для блокировки, не ослабляем).
+const LOCK_TTL_MS = Number(process.env.TREE_HYGIENE_LOCK_TTL_HOURS ?? 24) * 3600 * 1000
+
+function lockIsStale(lock: ProjectLock): { stale: boolean; ageMs: number | null } {
+  const ts = Number(lock.ts ?? 0)
+  if (!Number.isFinite(ts) || ts <= 0) return { stale: false, ageMs: null }
+  const ageMs = Date.now() - ts * 1000
+  return { stale: ageMs > LOCK_TTL_MS, ageMs }
+}
+
 async function readProjectLock(directory: string): Promise<ProjectLock | null> {
   const override = process.env.PROJECT_BRANCH_LOCK
   const gd = override ? null : await gitDirOf(directory)
@@ -187,7 +200,19 @@ async function readProjectLock(directory: string): Promise<ProjectLock | null> {
     try {
       const raw = await readFile(path, "utf8")
       const parsed = JSON.parse(raw)
-      if (parsed && typeof parsed === "object") return parsed as ProjectLock
+      if (parsed && typeof parsed === "object") {
+        const lock = parsed as ProjectLock
+        const { stale, ageMs } = lockIsStale(lock)
+        if (stale) {
+          const ageH = ageMs !== null ? Math.round(ageMs / 3600000) : "?"
+          console.log(
+            `[tree-hygiene] замок дерева ${path} протух (возраст ${ageH}ч > TTL ` +
+              `${Math.round(LOCK_TTL_MS / 3600000)}ч; владелец ${lock.session ?? "?"}) — игнорирую, смена ветки разрешена`,
+          )
+          return null
+        }
+        return lock
+      }
     } catch {
       // нет замка / битый — не повод блокировать (fail-open)
     }
