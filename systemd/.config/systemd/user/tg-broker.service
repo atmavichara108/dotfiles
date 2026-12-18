@@ -9,6 +9,10 @@ WorkingDirectory=/home/rudra
 ExecStart=/usr/bin/python3 %h/dotfiles/scripts/.local/bin/tg-broker.py
 Restart=on-failure
 RestartSec=20
+# Поднятый лимит fd: дефолт юзера (soft 1024) был исчерпан утечкой
+# watch-сокетов 18.12 (EMFILE/Errno 24, брокер перестал принимать клиентов).
+# Утечка закрыта в tg-broker.py, лимит — страховка с запасом.
+LimitNOFILE=65536
 # Ключ держит только один процесс; второй потребитель запрещён (иначе Telegram
 # убивает вход навсегда — AuthKeyDuplicated).
 Environment=PYTHONUNBUFFERED=1
