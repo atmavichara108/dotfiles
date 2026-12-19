@@ -1,7 +1,7 @@
 # INC-35: goal-dispatch.timer падает каждые 120с — живой checkout `~/dotfiles` не содержит `dispatch.py`
 
 - **Дата:** 2026-12-19
-- **Статус:** открыт (блокирован: общий checkout на ветке ИЦ)
+- **Статус:** исправлено точечно 15:56 (ИЦ); полный merge checkout — открыт
 - **Область:** systemd user units / общий checkout dotfiles
 
 ## Symptom
@@ -58,3 +58,14 @@ git -C /home/rudra/dotfiles ls-tree -r --name-only origin/main tools/goal/
   `goal-dispatch-fail.service` failed
 - `ls -la ~/.config/systemd/user/goal-dispatch*` — симлинки на worktree
 - `git -C ~/dotfiles rev-list --left-right --count origin/main...HEAD` → 402 / 32
+
+## Resolution (точечно, ИЦ 15:56)
+
+- В живой checkout выложены `tools/goal/dispatch.py` и 4 systemd-юнита из `origin/main`
+  (содержимое = `origin/main`, сверено `diff`); ветка/чужие правки не тронуты.
+- Симлинки `goal-dispatch.service`, `.timer`, `-fail.service`, `timers.target.wants/goal-dispatch.timer`
+  перевязаны на `/home/rudra/dotfiles/systemd/.config/systemd/user/`.
+- `systemctl --user daemon-reload` → rc=0; `systemctl --user start goal-dispatch.service` → success.
+- Сверка Мастерской: проход по таймеру 15:58:15 → Finished 15:58:16, следующий 16:00:15 (120с);
+  `list-units --failed` пусто; `is-system-running=running`; heartbeat `state.json` свежий.
+- Открыто: полный merge `origin/main` в checkout — после разбора чужих правок (зона ИЦ).
