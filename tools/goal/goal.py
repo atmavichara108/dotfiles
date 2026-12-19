@@ -301,6 +301,118 @@ TIERS = ("code", "build", "reason", "fast", "vision", "general")
 ITEM_MARKS = {"todo": "[ ]", "doing": "[>]", "done": "[x]", "blocked": "[!]"}
 
 
+REGIME_FILE = os.path.join(STATE_DIR, "regimes.json")
+
+
+def regime_load():
+    if not os.path.exists(REGIME_FILE):
+        return {"regimes": {}}
+    try:
+        d = json.load(open(REGIME_FILE, encoding="utf-8"))
+        if isinstance(d, dict) and isinstance(d.get("regimes"), dict):
+            return d
+    except Exception:
+        pass
+    return {"regimes": {}}
+
+
+def regime_save(d):
+    with _goal_lock(REGIME_FILE):
+        _atomic_write(REGIME_FILE, d)
+    return REGIME_FILE
+
+
+def cmd_regime_add(a):
+    if not a.id.strip() or not (a.source or "").strip():
+        sys.exit("regime add: нужны <id> и --source")
+    with _goal_lock(REGIME_FILE):
+        d = regime_load()
+        old = d["regimes"].get(a.id)
+        if old and not old.get("lifted"):
+            print(f"REGIME {a.id}: уже активен с {old.get('declared')} "
+                  f"(источник {old.get('source')}) — повторной записи нет")
+            return
+        d["regimes"][a.id] = {
+            "declared": _now_s(),
+            "source": a.source.strip(),
+            "freeze_boundaries": (a.boundaries or "").strip(),
+            "notified": [x.strip() for x in (a.notify or "").split(",") if x.strip()],
+            "lifted": None,
+            "lift_source": "",
+        }
+        _atomic_write(REGIME_FILE, d)
+    print(f"REGIME {a.id}: введён, источник {a.source.strip()}, "
+          f"затронутые линии: {d['regimes'][a.id]['notified'] or 'не названы'}")
+    return
+
+
+def cmd_regime_lift(a):
+    notified = [x.strip() for x in (a.notified or "").split(",") if x.strip()]
+    if not (a.source or "").strip() or not notified:
+        # Канон: снятие без уведомлённых линий не принимается — rc≠0.
+        sys.exit("regime lift: нужны --source и --notified <sid,sid,…> — "
+                 "снятие без уведомлённых линий не принимается")
+    with _goal_lock(REGIME_FILE):
+        d = regime_load()
+        r = d["regimes"].get(a.id)
+        if not r:
+            sys.exit(f"regime lift: режим {a.id} не найден")
+        if r.get("lifted"):
+            print(f"REGIME {a.id}: уже снят {r['lifted']} — повторной записи нет")
+            return
+        r["lifted"] = _now_s()
+        r["lift_source"] = a.source.strip()
+        r["lift_notified"] = notified
+        _atomic_write(REGIME_FILE, d)
+    print(f"REGIME {a.id}: снят, источник {a.source.strip()}, уведомлены: {', '.join(notified)}")
+    return
+
+
+def cmd_regime_list(a):
+    d = regime_load()
+    if not d["regimes"]:
+        print("РЕЕСТР РЕЖИМОВ: пуст")
+        return
+    for rid, r in sorted(d["regimes"].items()):
+        state = "АКТИВЕН" if not r.get("lifted") else f"СНЯТ {r['lifted']}"
+        print(f"  {rid}: {state}")
+        print(f"    введён {r.get('declared')} источник {r.get('source')}")
+        if r.get("freeze_boundaries"):
+            print(f"    границы: {r['freeze_boundaries']}")
+        if r.get("notified"):
+            print(f"    уведомлены при вводе: {', '.join(r['notified'])}")
+        if r.get("lifted"):
+            print(f"    снятие: {r.get('lift_source')}; уведомлены: "
+                  f"{', '.join(r.get('lift_notified') or [])}")
+    return
+
+
+def cmd_regime_verify(a):
+    d = regime_load()
+    bad = []
+    for rid, r in d["regimes"].items():
+        if not r.get("declared") or not r.get("source"):
+            bad.append(f"{rid}: нет даты/источника ввода")
+        if r.get("lifted"):
+            if not r.get("lift_source") or not r.get("lift_notified"):
+                bad.append(f"{rid}: снятие без источника/уведомлённых линий")
+        elif r.get("lift_notified"):
+            bad.append(f"{rid}: уведомление о снятии у активного режима")
+    if bad:
+        for line in bad:
+            print("REGIME-VERIFY FAIL: " + line)
+        sys.exit(2)
+    print(f"REGIME-VERIFY OK: {len(d['regimes'])} записей, целостность соблюдена")
+    return
+
+
+ITEM_STATUSES = ("todo", "doing", "done", "blocked")
+# Классы моделей — решение Ротатора 08.12 (спека rotator-v2 §16). Цикл передаёт
+# требование, модель выбирает Ротатор; сам цикл модель не подбирает.
+TIERS = ("code", "build", "reason", "fast", "vision", "general")
+ITEM_MARKS = {"todo": "[ ]", "doing": "[>]", "done": "[x]", "blocked": "[!]"}
+
+
 def _ensure_items(g):
     items = g.get("items")
     if not isinstance(items, list):
@@ -1026,6 +1138,24 @@ def main():
     mrk.add_argument("--slug", default="", help="общая цель (goal share)")
     mrk.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     mrk.set_defaults(func=cmd_marker)
+
+    rg = sub.add_parser("regime", help="Реестр режимов/заморозок (канон «доведение границ», слово владельца 17.12)")
+    rgsub = rg.add_subparsers(dest="regime_cmd", required=True)
+    rga = rgsub.add_parser("add", help="Ввести режим/заморозку (общий реестр)")
+    rga.add_argument("id")
+    rga.add_argument("--source", required=True)
+    rga.add_argument("--boundaries", default="")
+    rga.add_argument("--notify", default="", help="затронутые линии (sid,sid,…)")
+    rga.set_defaults(func=cmd_regime_add)
+    rgl = rgsub.add_parser("lift", help="Снять режим; без --notified отказ (rc≠0)")
+    rgl.add_argument("id")
+    rgl.add_argument("--source", default="")
+    rgl.add_argument("--notified", default="")
+    rgl.set_defaults(func=cmd_regime_lift)
+    rgls = rgsub.add_parser("list", help="Активные и история")
+    rgls.set_defaults(func=cmd_regime_list)
+    rgv = rgsub.add_parser("verify", help="Целостность реестра")
+    rgv.set_defaults(func=cmd_regime_verify)
 
     a = ap.parse_args()
     a.func(a)
