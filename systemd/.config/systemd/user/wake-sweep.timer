@@ -1,5 +1,5 @@
 [Unit]
-Description=wake-sweep каждые 300с (слаженность без человека)
+Description=wake-sweep каждые 120с (слаженность без человека; канон 120с — слово владельца 19.12)
 
 [Timer]
 OnBootSec=60s
