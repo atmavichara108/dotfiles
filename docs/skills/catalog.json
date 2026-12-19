@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-17T12:21",
+  "generated": "2026-12-19T20:13",
   "skills": [
     {
       "layer": "global",
@@ -440,8 +440,8 @@
       {
         "name": "ship-check",
         "path": "~/dotfiles/tools/goal/ship-check.py",
-        "role": "гейт механики (40 проверок)",
-        "sha256_12": "8f1f182239d6",
+        "role": "гейт механики (41 проверка: regime verify)",
+        "sha256_12": "cd00a39f449f",
         "in_base": true,
         "generated": null
       },
@@ -473,8 +473,8 @@
         "name": "catalog",
         "path": "~/dotfiles/tools/skills/catalog.py",
         "role": "генератор каталога скиллов",
-        "sha256_12": "c91d041712ac",
-        "in_base": true,
+        "sha256_12": "86872ae12a8e",
+        "in_base": false,
         "generated": null
       },
       {
