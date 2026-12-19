@@ -28,8 +28,11 @@ import { execFile } from "node:child_process"
 import { readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 
-const SWITCH_RE = /\bgit\s+(switch|checkout)\b(?![^\n]*\s--\s)/
-const HAS_REF_RE = /\bgit\s+(switch|checkout)\s+(-[a-zA-Z]+\s+)*([a-zA-Z0-9_./-]+)/
+// Форма `git -C <path> switch ...` тоже ловится: commandDirectory её уже
+// понимает (см. gitC), но прежний регексп требовал switch сразу после git —
+// и `git -C` проходил мимо и замка, и проверки грязного дерева (дефект 18.12).
+const SWITCH_RE = /\bgit(?:\s+-C\s+\S+)?\s+(switch|checkout)\b(?![^\n]*\s--\s)/
+const HAS_REF_RE = /\bgit(?:\s+-C\s+\S+)?\s+(switch|checkout)\s+(-[a-zA-Z]+\s+)*([a-zA-Z0-9_./-]+)/
 const STASH_RE = /\bgit\s+stash\s+push\b/
 const COMMIT_RE = /\bgit\s+commit\b/
 const CLAIM_TTL_SEC = 24 * 60 * 60 // как heartbeat ADR-014
