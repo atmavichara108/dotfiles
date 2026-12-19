@@ -32,8 +32,8 @@
   "nv": {
     "provider": "nvidia",
     "medium": "nvidia/poolside/laguna-xs-2.1",
-    "free": "nvidia/thinkingmachines/inkling-2-small",
-    "note": "19.12.2026: step-5-preview висит (NVIDIA Cloud Functions Major). Nemotron НЕ используем (слово владельца 19.12: «миллион раз говорил что мы не используем немотрон он глючный»). medium → nvidia/poolside/laguna-xs-2.1 (ACTIVE 2.0с, ctx 262144), free → nvidia/thinkingmachines/inkling-2-small (ACTIVE 2.9с)."
+    "free": "nvidia/thinkingmachines/inkling-2-mini",
+    "note": "19.12.2026: step-5-preview висит (NVIDIA Cloud Functions Major). Nemotron НЕ используем (слово владельца). medium → nvidia/poolside/laguna-xs-2.1 (opencode run OK), free → nvidia/thinkingmachines/inkling-2-mini (opencode run OK; inkling-2-small через opencode ВИСИТ — probe.py ACTIVE ≠ ответ в opencode, нужна проба через opencode run)."
   },
   "ar": {
     "provider": "amd-radeon",
