@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-19T20:13",
+  "generated": "2026-12-19T20:23",
   "skills": [
     {
       "layer": "global",
@@ -474,7 +474,7 @@
         "path": "~/dotfiles/tools/skills/catalog.py",
         "role": "генератор каталога скиллов",
         "sha256_12": "86872ae12a8e",
-        "in_base": false,
+        "in_base": true,
         "generated": null
       },
       {
