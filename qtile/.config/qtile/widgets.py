@@ -199,7 +199,7 @@ def init_widgets_list(include_tray=True, is_wayland=False):
             widgets=[
                 extrawidget.Mpris2(
                     name="browser",
-                    objname="chromium",
+                    objname="org.mpris.MediaPlayer2.chromium",
                     format="{xesam:title} - {xesam:artist}",
                     fmt=" {} ",
                     fontsize=28,
