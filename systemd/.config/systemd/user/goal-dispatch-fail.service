@@ -1,0 +1,8 @@
+[Unit]
+Description=goal-dispatch — запись инцидента отказа диспетчера (OnFailure)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/dotfiles/tools/goal/dispatch.py incident --reason "goal-dispatch.service failed (OnFailure)"
+StandardOutput=journal
+StandardError=journal

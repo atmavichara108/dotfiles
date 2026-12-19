@@ -1,0 +1,10 @@
+[Unit]
+Description=goal-dispatch каждые 120с (канон шага пробуждения — 120с)
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=120s
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

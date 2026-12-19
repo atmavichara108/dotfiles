@@ -1,0 +1,10 @@
+[Unit]
+Description=goal-dispatch — внешний диспетчер goal-loop (один проход по целям)
+OnFailure=goal-dispatch-fail.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/dotfiles/tools/goal/dispatch.py once
+TimeoutStartSec=60
+StandardOutput=journal
+StandardError=journal
