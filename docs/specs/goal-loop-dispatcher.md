@@ -40,7 +40,9 @@ OpenCode, инструменты и человек могут остановит
 
 - **Процесс:** `tools/goal/dispatch.py` (stdlib-only, Python 3).
 - **Запуск:** `goal-dispatch.service` (Type=oneshot) по `goal-dispatch.timer`
-  каждые 120с; `RuntimeMaxSec=60`, `OnFailure=goal-dispatch-fail.service`.
+  каждые 120с; `TimeoutStartSec=60` (предел зависшего прохода для oneshot;
+  `RuntimeMaxSec` на Type=oneshot systemd не действует — man systemd.service),
+  `OnFailure=goal-dispatch-fail.service`.
 - **Состояние диспетчера:** `~/.local/state/opencode/goal-dispatch/`
   - `state.json` — по сессии: `state`, `attempts`, `failures`, `last_prompt_ts`,
     `next_attempt_ts`, `goal_updated_at`, `reason`, `changed_ts`;
@@ -118,7 +120,10 @@ python3 ~/dotfiles/tools/goal/goal.py next (пункт в работу до на
 3. `OnFailure=goal-dispatch-fail.service` → `dispatch.py incident --reason ...`
    пишет запись в `~/.local/state/opencode/incidents/` (класс
    `goal-dispatch-fail`), видимую утреннему разбору инцидентов.
-4. `RuntimeMaxSec=60` не даёт зависшему проходу держать замок.
+4. `TimeoutStartSec=60` обрывает зависший oneshot-проход: процесс убивается,
+   ОС закрывает fd и `flock` замок освобождается сам. (`RuntimeMaxSec` здесь
+   неприменим: man systemd.service прямо говорит, что на Type=oneshot он не
+   действует; спека исправлена по факту и вердикту verifier 19.12.)
 
 ## 7. CLI
 
