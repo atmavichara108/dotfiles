@@ -13,6 +13,9 @@ systemctl --user import-environment XDG_CURRENT_DESKTOP
 # --- Монитор (синхронно, после startup_once → Qtile уже инициализировал screens) ---
 ~/.local/bin/monitor-setup
 
+# --- Прокси Happ — автостарт при входе (слово владельца 19.12) ---
+happ &
+
 # --- Композитор ---
 picom --daemon
 
