@@ -414,6 +414,9 @@ def check_layers():
     # Инструмент с selftest внутри — его rc и есть факт прогона.
     crm_canon_verify_pass()
 
+    # 41-я: реестр режимов целостен (goal.py regime verify, канон 17.12).
+    regime_verify_pass()
+
 
 def canon_cite_check_pass():
     """39-я строка: ссылки канона разрешаются — проектный прибор, не слово.
@@ -461,6 +464,29 @@ def crm_canon_verify_pass():
     out = (p.stdout or "") + (p.stderr or "")
     ok = p.returncode == 0 and "ИТОГ: PASS" in out
     add(ok, "crm-canon-verify PASS (40-я)",
+        f"rc={p.returncode}, {_sha12(tool)}" if ok
+        else f"rc={p.returncode}: " + " | ".join(out.strip().splitlines()[-2:]))
+
+
+def regime_verify_pass():
+    """41-я строка: реестр режимов/заморозок целостен — goal.py regime verify.
+
+    Канон «доведение границ» (слово владельца 17.12): снятие без уведомлённых
+    линий не принимается. Пустой/отсутствующий реестр — штатно (0 записей).
+    """
+    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "goal.py")
+    if not os.path.isfile(tool):
+        add(False, "regime verify (41-я)", "нет инструмента: " + tool)
+        return
+    try:
+        p = subprocess.run([sys.executable, tool, "regime", "verify"],
+                           capture_output=True, text=True, timeout=60)
+    except Exception as exc:  # noqa: BLE001
+        add(False, "regime verify (41-я)", f"ошибка запуска: {exc}")
+        return
+    out = (p.stdout or "") + (p.stderr or "")
+    ok = p.returncode == 0 and "REGIME-VERIFY OK" in out
+    add(ok, "regime verify (41-я)",
         f"rc={p.returncode}, {_sha12(tool)}" if ok
         else f"rc={p.returncode}: " + " | ".join(out.strip().splitlines()[-2:]))
 
