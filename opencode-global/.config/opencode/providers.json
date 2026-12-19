@@ -31,9 +31,9 @@
   },
   "nv": {
     "provider": "nvidia",
-    "medium": "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
-    "free": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
-    "note": "19.12.2026: step-5-preview висит (инцидент NVIDIA Cloud Functions Major); medium → nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b, free → nvidia/nvidia/nemotron-3.5-lightning-30b-a3b (двойной префикс: у nemotron вендор в самом id — иначе opencode даёт Model unavailable). Ротатор выключен (Р-124)."
+    "medium": "nvidia/poolside/laguna-xs-2.1",
+    "free": "nvidia/thinkingmachines/inkling-2-small",
+    "note": "19.12.2026: step-5-preview висит (NVIDIA Cloud Functions Major). Nemotron НЕ используем (слово владельца 19.12: «миллион раз говорил что мы не используем немотрон он глючный»). medium → nvidia/poolside/laguna-xs-2.1 (ACTIVE 2.0с, ctx 262144), free → nvidia/thinkingmachines/inkling-2-small (ACTIVE 2.9с)."
   },
   "ar": {
     "provider": "amd-radeon",
