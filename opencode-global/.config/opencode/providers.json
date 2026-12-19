@@ -31,9 +31,9 @@
   },
   "nv": {
     "provider": "nvidia",
-    "medium": "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    "free": "nvidia/nemotron-3.5-lightning-30b-a3b",
-    "note": "19.12.2026: step-5-preview висит (инцидент NVIDIA Cloud Functions Major 00:17 UTC); nv.medium переведён на nemotron-3.5-super-vl-120b-a12b (проба ACTIVE 3.5с), free — lightning-30b-a3b (ACTIVE 1.4с). Ротатор выключен словом владельца 17.12."
+    "medium": "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "free": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+    "note": "19.12.2026: step-5-preview висит (инцидент NVIDIA Cloud Functions Major); medium → nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b, free → nvidia/nvidia/nemotron-3.5-lightning-30b-a3b (двойной префикс: у nemotron вендор в самом id — иначе opencode даёт Model unavailable). Ротатор выключен (Р-124)."
   },
   "ar": {
     "provider": "amd-radeon",
