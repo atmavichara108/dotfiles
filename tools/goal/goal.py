@@ -25,8 +25,12 @@ import argparse, fcntl, json, os, sys, time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-GOAL_FILE = os.path.expanduser("~/.local/state/opencode/goal.json")
-GOALS_DIR = os.path.expanduser("~/.local/state/opencode/goals")  # сайдкары Р-042
+# Каталог состояния можно подменить (GOAL_STATE_DIR) — нужно изолированной
+# песочнице проверок: живые сайдкары сессий не должны влиять на прогон.
+STATE_DIR = os.environ.get("GOAL_STATE_DIR") or os.path.expanduser(
+    "~/.local/state/opencode")
+GOAL_FILE = os.path.join(STATE_DIR, "goal.json")
+GOALS_DIR = os.path.join(STATE_DIR, "goals")  # сайдкары Р-042
 os.makedirs(GOALS_DIR, exist_ok=True)
 
 
@@ -290,6 +294,139 @@ def save(g, session_id=None):
     _atomic_write(p, g)
 
 
+# --- Реестр режимов/заморозок (канон «Доведение границ», слово владельца 17.12) ---
+# Общий реестр ВСЕХ линий, а не сайдкар одной сессии: иначе снятие можно
+# «записать у себя» и молчание станет дефектом, которого никто не увидит.
+REGIME_FILE = os.path.join(STATE_DIR, "regimes.json")
+
+
+def regime_load():
+    if not os.path.exists(REGIME_FILE):
+        return {"regimes": {}}
+    try:
+        d = json.load(open(REGIME_FILE, encoding="utf-8"))
+        if isinstance(d, dict) and isinstance(d.get("regimes"), dict):
+            return d
+    except Exception:
+        pass
+    return {"regimes": {}}
+
+
+def regime_save(d):
+    with _goal_lock(REGIME_FILE):
+        _atomic_write(REGIME_FILE, d)
+    return REGIME_FILE
+
+
+def cmd_regime_add(a):
+    if not a.id.strip() or not (a.source or "").strip():
+        sys.exit("regime add: нужны <id> и --source")
+    with _goal_lock(REGIME_FILE):
+        d = regime_load()
+        old = d["regimes"].get(a.id)
+        if old and not old.get("lifted"):
+            print(f"REGIME {a.id}: уже активен с {old.get('declared')} "
+                  f"(источник {old.get('source')}) — повторной записи нет")
+            return
+        d["regimes"][a.id] = {
+            "declared": _now_s(),
+            "source": a.source.strip(),
+            "freeze_boundaries": (a.boundaries or "").strip(),
+            "notified": [x.strip() for x in (a.notified or "").split(",") if x.strip()],
+            "lifted": None,
+            "lift_source": "",
+        }
+        _atomic_write(REGIME_FILE, d)
+    print(f"REGIME {a.id}: введён, источник {a.source.strip()}, "
+          f"затронутые линии: {d['regimes'][a.id]['notified'] or 'не названы'}")
+    return
+
+
+def cmd_regime_lift(a):
+    notified = [x.strip() for x in (a.notified or "").split(",") if x.strip()]
+    if not (a.source or "").strip() or not notified:
+        # Канон: снятие без уведомлённых линий не принимается — rc≠0.
+        sys.exit("regime lift: нужны --source и --notified <sid,sid,…> — "
+                 "снятие без уведомлённых линий не принимается")
+    with _goal_lock(REGIME_FILE):
+        d = regime_load()
+        r = d["regimes"].get(a.id)
+        if not r:
+            sys.exit(f"regime lift: режим {a.id} не найден")
+        if r.get("lifted"):
+            print(f"REGIME {a.id}: уже снят {r['lifted']} — повторной записи нет")
+            return
+        r["lifted"] = _now_s()
+        r["lift_source"] = a.source.strip()
+        r["lift_notified"] = notified
+        _atomic_write(REGIME_FILE, d)
+    print(f"REGIME {a.id}: снят,ource {a.source.strip()}, уведомлены: {', '.join(notified)}")
+    return
+
+
+def cmd_regime_list(a):
+    d = regime_load()
+    if not d["regimes"]:
+        print("РЕЕСТР РЕЖИМОВ: пуст")
+        return
+    for rid, r in sorted(d["regimes"].items()):
+        state = "АКТИВЕН" if not r.get("lifted") else f"СНЯТ {r['lifted']}"
+        print(f"  {rid}: {state}")
+        print(f"    введён {r.get('declared')} источник {r.get('source')}")
+        if r.get("freeze_boundaries"):
+            print(f"    границы: {r['freeze_boundaries']}")
+        if r.get("notified"):
+            print(f"    уведомлены при вводе: {', '.join(r['notified'])}")
+        if r.get("lifted"):
+            print(f"    снятие: {r.get('lift_source')}; уведомлены: "
+                  f"{', '.join(r.get('lift_notified') or [])}")
+    return
+
+
+def cmd_regime_verify(a):
+    d = regime_load()
+    bad = []
+    for rid, r in d["regimes"].items():
+        if not r.get("declared") or not r.get("source"):
+            bad.append(f"{rid}: нет даты/источника ввода")
+        if r.get("lifted"):
+            if not r.get("lift_source") or not r.get("lift_notified"):
+                bad.append(f"{rid}: снятие без источника/уведомлённых линий")
+        elif r.get("lift_notified"):
+            bad.append(f"{rid}: уведомление о снятии у активного режима")
+    if bad:
+        for line in bad:
+            print("REGIME-VERIFY FAIL: " + line)
+        sys.exit(2)
+    print(f"REGIME-VERIFY OK: {len(d['regimes'])} записей, целостность соблюдена")
+    return
+
+
+def build_regime_subparser(sub):
+    rg = sub.add_parser("regime", help="Реестр режимов/заморозок (канон «Доведение границ»)")
+    rsub = rg.add_subparsers(dest="regime_cmd", required=True)
+
+    ra = rsub.add_parser("add", help="Ввести режим: <id> --source ... --notified sid,sid")
+    ra.add_argument("id")
+    ra.add_argument("--source", required=True)
+    ra.add_argument("--boundaries", default="", help="Границы/заморозка — строкой")
+    ra.add_argument("--notified", default="", help="Затронутые линии через запятую")
+    ra.set_defaults(func=cmd_regime_add)
+
+    rl = rsub.add_parser("lift", help="Снять режим: <id> --source ... --notified ...")
+    rl.add_argument("id")
+    rl.add_argument("--source", required=True)
+    rl.add_argument("--notified", required=True, help="Затронутые линии через запятую")
+    rl.set_defaults(func=cmd_regime_lift)
+
+    rli = rsub.add_parser("list", help="Список режимов")
+    rli.set_defaults(func=cmd_regime_list)
+
+    rv = rsub.add_parser("verify", help="Проверить целостность реестра")
+    rv.add_argument("--id", default="", help="Проверить один режим")
+    rv.set_defaults(func=cmd_regime_verify)
+
+
 ITEM_STATUSES = ("todo", "doing", "done", "blocked")
 # Классы моделей — решение Ротатора 08.12 (спека rotator-v2 §16). Цикл передаёт
 # требование, модель выбирает Ротатор; сам цикл модель не подбирает.
@@ -513,13 +650,14 @@ def cmd_item_tier(a):
         it["tier_source"] = src
         # Атрибуция классификатора: при смене nano → локальный deepseek видно,
         # какая модель дала класс (решение Ротатора 08.12).
+        # Имя модели классификатора живёт в таблице решений Ротатора (Р-Д-092):
+        # здесь записываем его только если передали явно (--classifier-model).
         cm = (getattr(a, "classifier_model", "") or "").strip()
-        if src == "classifier":
-            it["classifier_model"] = cm or CLASSIFIER
-        else:
-            it["classifier_model"] = ""
+        it["classifier_model"] = cm if src == "classifier" else ""
         it["updated_at"] = _now_s()
-        extra = f", классификатор {it['classifier_model']}" if it.get("classifier_model") else ""
+        extra = (f", классификатор {it['classifier_model']}"
+                 if it.get("classifier_model")
+                 else (", классификатор Ротатора" if src == "classifier" else ""))
         return f"ITEM {it['id']} → tier {tier} (записано, источник {src}{extra}): {it.get('text')}"
     return _mutate(a, fn)
 
@@ -575,6 +713,9 @@ def cmd_item_ls(a):
             line += f"  [{it['tier']}]"
         if it.get("classifier_model"):
             line += f" (класс: {it['classifier_model'].split('/')[-1]})"
+        elif it.get("tier_source") == "classifier":
+            # Р-Д-092: имя модели не хардкодим, но источник класса виден
+            line += " (класс: от Ротатора)"
         if it.get("min_context"):
             line += f" min_ctx={it['min_context']}"
         if it.get("no_vision"):
@@ -585,15 +726,13 @@ def cmd_item_ls(a):
     print(f"  прогресс: {_progress_line(items)}")
 
 
-CLASSIFIER = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
-
-
 def _print_requirement(it):
     """Требование пункта к модели — для Ротатора, а не выбор модели циклом.
     tier не задан → класс определяет служебный классификатор Ротатора (§16)."""
     if not it.get("tier"):
         print("  требование к модели: tier НЕ ЗАДАН")
-        print(f"  класс определяет классификатор Ротатора: {CLASSIFIER} (класс, не модель)")
+        print("  класс определяет классификатор Ротатора "
+              "(конкретная модель — из его таблицы решений, здесь не фиксируется)")
         print(f"  после ответа записать: goal.py item tier {it.get('id')} "
               f"--tier <{'|'.join(TIERS)}> --source classifier")
         return
@@ -1020,6 +1159,8 @@ def main():
     mrk.add_argument("--slug", default="", help="общая цель (goal share)")
     mrk.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     mrk.set_defaults(func=cmd_marker)
+
+    build_regime_subparser(sub)
 
     a = ap.parse_args()
     a.func(a)
