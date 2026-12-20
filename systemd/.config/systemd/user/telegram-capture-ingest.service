@@ -1,0 +1,10 @@
+[Unit]
+Description=telegram-capture: ингест — очередь → classify → inbox_queue_classified.jsonl
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Projects/OpenCode-Vault/tools/telegram-capture
+ExecStart=/usr/bin/python3 %h/Projects/OpenCode-Vault/tools/telegram-capture/ingest.py run
+TimeoutStartSec=300
+StandardOutput=journal
+StandardError=journal

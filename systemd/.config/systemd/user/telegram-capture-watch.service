@@ -1,0 +1,16 @@
+[Unit]
+Description=telegram-capture: userbot-демон watch (NewMessage → inbox_queue.jsonl) @inbox_tools
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Projects/OpenCode-Vault/tools/telegram-capture
+ExecStart=/usr/bin/python3 %h/Projects/OpenCode-Vault/tools/telegram-capture/watch.py --smoke --backlog-limit 5
+Restart=always
+RestartSec=15
+Environment=PYTHONUNBUFFERED=1
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
