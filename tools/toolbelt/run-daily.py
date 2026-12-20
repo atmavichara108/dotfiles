@@ -141,6 +141,33 @@ def send_fail_letter(report: dict, log: str, kind: str = "real") -> str:
         return f"письмо ЦУ: ошибка ({exc})"
 
 
+def dotfiles_main_root() -> str:
+    """Чистая копия origin/main (git worktree) — рабочее дерево не источник истины.
+
+    Дефект 20.12: daily-прогон шёл из рабочего дерева ~/dotfiles (ветка отстала,
+    goal.py без regime) — 41-я проверка падала на старом файле. Теперь проверки
+    читают origin/main в отдельном worktree; при сбое — fallback на DOT.
+    """
+    snap = os.path.join(OUT, "dotfiles-main")
+    try:
+        subprocess.run(["git", "-C", DOT, "fetch", "-q", "origin"],
+                       capture_output=True, timeout=90)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if os.path.isfile(os.path.join(snap, ".git")):
+            subprocess.run(["git", "-C", snap, "checkout", "--detach", "--force", "origin/main"],
+                           capture_output=True, timeout=120)
+        else:
+            subprocess.run(["git", "-C", DOT, "worktree", "add", "--detach", "--force",
+                            snap, "origin/main"], capture_output=True, timeout=180)
+        if os.path.isfile(os.path.join(snap, ".git")):
+            return snap
+    except Exception:  # noqa: BLE001
+        pass
+    return DOT
+
+
 def main() -> int:
     import argparse
     ap = argparse.ArgumentParser(description="Единый прогон приборов кафедры")
@@ -166,22 +193,24 @@ def main() -> int:
         return 0 if ok else 4
     os.makedirs(OUT, exist_ok=True)
     now = datetime.datetime.now()
+    root = dotfiles_main_root()
+    os.environ["SHIP_CHECK_DOTFILES"] = root
     checks = [
-        run("ship-check", [sys.executable, os.path.join(DOT, "tools/goal/ship-check.py")], DOT),
-        run("crm-canon-verify", [sys.executable, os.path.join(DOT, "tools/skills/crm-canon-verify.py")], DOT),
-        run("canon-cite-check", [sys.executable, os.path.join(DOT, "tools/skills/canon-cite-check.py"),
-                                  "--canon", os.path.join(DOT, "opencode-global/.config/opencode/AGENTS.md"),
+        run("ship-check", [sys.executable, os.path.join(root, "tools/goal/ship-check.py")], root),
+        run("crm-canon-verify", [sys.executable, os.path.join(root, "tools/skills/crm-canon-verify.py")], root),
+        run("canon-cite-check", [sys.executable, os.path.join(root, "tools/skills/canon-cite-check.py"),
+                                  "--canon", os.path.join(root, "opencode-global/.config/opencode/AGENTS.md"),
                                   "--reg-a", os.path.join(HOME, "Projects/OpenCode-Vault/01-Policies/decisions-registry.md"),
-                                  "--reg-d", os.path.join(HOME, "Projects/OpenCode-Vault/docs/org/decision-registry.md")], DOT),
-        run("funnel-check", [sys.executable, os.path.join(DOT, "tools/net/funnel-check.py")], DOT),
+                                  "--reg-d", os.path.join(HOME, "Projects/OpenCode-Vault/docs/org/decision-registry.md")], root),
+        run("funnel-check", [sys.executable, os.path.join(root, "tools/net/funnel-check.py")], root),
         waits_overdue(),
         l9_state(),
     ]
     tools = {
-        "ship-check": os.path.join(DOT, "tools/goal/ship-check.py"),
-        "crm-canon-verify": os.path.join(DOT, "tools/skills/crm-canon-verify.py"),
-        "canon-cite-check": os.path.join(DOT, "tools/skills/canon-cite-check.py"),
-        "funnel-check": os.path.join(DOT, "tools/net/funnel-check.py"),
+        "ship-check": os.path.join(root, "tools/goal/ship-check.py"),
+        "crm-canon-verify": os.path.join(root, "tools/skills/crm-canon-verify.py"),
+        "canon-cite-check": os.path.join(root, "tools/skills/canon-cite-check.py"),
+        "funnel-check": os.path.join(root, "tools/net/funnel-check.py"),
     }
     failed = [c for c in checks if c["rc"] not in (0,)]
     if a.simulate_fail:
