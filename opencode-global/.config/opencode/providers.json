@@ -94,5 +94,11 @@
     "medium": null,
     "free": null,
     "note": "0 моделей в каталоге до авторизации аккаунта; Auto pool опционален (2.2.7)"
+  },
+  "a6": {
+    "provider": "a6api",
+    "medium": "a6api/gpt-6.2-sol",
+    "free": "a6api/gpt-6.2-sol",
+    "note": "слово владельца 21.12: временный бесплатный (a6api.cc), gpt-6.2-sol, 100 запросов/день, акция до весны. Требует ежедневный Check in на странице Free Tokens (слайдер-капча): без отметки 403 free_token_checkin_required; отметка слетает 19:00 МСК (полночь Пекина). Ключ — на Free Tokens."
   }
 }

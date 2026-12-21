@@ -179,6 +179,17 @@
     // opencode.ai (org SERP), в models.dev их нет. Декларация ждёт propagated каталога Zen;
     // runtime может резолвить встроенный opencode-go и без конфига — проверено smoke
     // (см. README tools/model-watch).
+    // a6api — временный бесплатный провайдер по слову владельца 21.12 (gpt-6.2-sol, 100 запросов/день).
+    // Base URL из кабинета a6api.cc: https://a6api666.top/v1. Требует ежедневный Check in на странице
+    // Free Tokens (без него ключ отвечает 403 free_token_checkin_required; слетает 19:00 МСК).
+    "a6api": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "a6api (GPT free, check-in)",
+      "options": { "baseURL": "https://a6api666.top/v1" },
+      "models": {
+        "gpt-6.2-sol": { "name": "GPT-6.2 Sol (a6api free)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true }
+      }
+    },
     "opencode-go": {
       "models": {
         "jev-1.13-free": { "name": "Jev 1.13 Free (Zen)" },
