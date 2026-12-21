@@ -8,5 +8,10 @@
     "provider": "apinex",
     "env": "APINEX_API_KEY",
     "secret_file": "apinex.key"
+  },
+  {
+    "provider": "vercel",
+    "env": "VERCEL_API_KEY",
+    "secret_file": "vercel.conf"
   }
 ]
