@@ -8,9 +8,9 @@
   scan [--dir PATH]            список файлов, где шапка отстаёт от последней
                                даты в теле; код 1, если есть расхождения
   --staged [--repo PATH] [--strict]
-                               проверить staged-дифф: тело изменено, строка
-                               `timestamp:` — нет. По умолчанию WARN (чужие
-                               ветки не должны падать), --strict — код 1
+                               проверить staged-дифф: шапка должна содержать
+                               актуальную дату правки тела. По умолчанию WARN,
+                               --strict — код 1
   --fix [--staged] [--dir PATH]
                                подтянуть `timestamp` к последней дате в теле
                                (описание не трогаем: это смысл, не дата).
@@ -104,8 +104,17 @@ def staged_problems(repo):
         _, body_new = split(new)
         if body_old == body_new:
             continue
-        if header_date(old) == header_date(new):
-            problems.append((path, header_date(new), body_last_date(new)))
+        old_header = header_date(old)
+        new_header = header_date(new)
+        last = body_last_date(new)
+        today = datetime.date.today().isoformat()
+        # timestamp has date precision. If a body is edited on the same day as
+        # the previous edit, an unchanged header already equals the required
+        # edit date; demanding a textual change is impossible without lying
+        # (e.g. writing tomorrow). A newer date in the body still takes priority.
+        expected = last if last and (not old_header or last > old_header) else today
+        if new_header != expected:
+            problems.append((path, new_header, last))
     return problems
 
 
