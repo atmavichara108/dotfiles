@@ -1,5 +1,10 @@
 [
   {
+    "provider": "a6api",
+    "env": "A6API_API_KEY",
+    "secret_file": "a6api.key"
+  },
+  {
     "provider": "apinex",
     "env": "APINEX_API_KEY",
     "secret_file": "apinex.key"
