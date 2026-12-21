@@ -115,17 +115,41 @@ def save_state(st):
         f.write("\n")
 
 
-def send_letter(tag, body, installed):
-    letter = (
-        f"# Новый релиз OpenCode {tag} (установлена {installed or '?'}).\n\n"
-        f"Источник: github.com/{REPO}/releases/tag/{tag}\n\n"
-        "## Слой 1 — как есть (release notes апстрима)\n\n"
-        f"{body.strip()}\n\n"
+def build_letter(tag, body, installed):
+    """Письмо, проходящее lint-гейт Р-090 (заголовки + 3 раздела + CONTINUE_RE).
+
+    INC-38: прежний формат (без frontmatter и разделов) не проходил lint_letter,
+    ship-mail отклонял отправку, уведомление о релизе терялось молча.
+    """
+    from_to = os.environ.get(
+        "RELEASE_WATCH_TO", "ses_eda56e1d3ffeyC6AIk1mwgxw1L")  # Мастерская
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    return (
         "---\n"
-        "Дальше по протоколу: Слой 2 (предложения Мастерской — как применить\n"
-        "в Корабле) готовит Мастерская при обработке этого письма; Слой 3 —\n"
-        "предложения владельца + проверка пригодности (Лаба) + внедрение\n"
-        "(ИЦ/ЦУ). Владельцу — короткое резюме человеческим языком.\n")
+        "type: Letter\n"
+        f"from: {from_to}\n"
+        f"to: {from_to}\n"
+        f'title: "OpenCode {tag}: релиз — фичи на апрув (3 слоя)"\n'
+        f"ref: opencode-release-{tag}\n"
+        f"ts: {now}\n"
+        "---\n"
+        "## СДЕЛАНО\n\n"
+        f"Детектор релизов: upstream {tag}, установленная {installed or '?'}.\n"
+        f"Источник: github.com/{REPO}/releases/tag/{tag}\n\n"
+        "### Слой 1 — как есть (release notes апстрима)\n\n"
+        f"{body.strip()}\n\n"
+        "## ЗАБЛОКИРОВАНО\n\n"
+        "- Ничего (шаг 0 — детектор).\n\n"
+        "## ЖДЁТ\n\n"
+        "- Слой 2: предложения Мастерской — как применить в Корабле\n"
+        "  (готовит Мастерская при обработке этого письма);\n"
+        "- Слой 3: предложения владельца + проверка пригодности (Лаба)\n"
+        "  + внедрение (ИЦ/ЦУ); владельцу — короткое резюме человеческим языком.\n\n"
+        "после выполнения разбора слоёв продолжаю сторож релизов.\n")
+
+
+def send_letter(tag, body, installed):
+    letter = build_letter(tag, body, installed)
     path = "/tmp/opencode/release-watch-letter.md"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
