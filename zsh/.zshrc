@@ -305,3 +305,21 @@ if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
     [[ -n "$_jw_key" ]] && export ANTHROPIC_API_KEY="$_jw_key"
     unset _jw_key
 fi
+
+# Ключ a6api (провайдер a6api, слово владельца 21.12): SDK по custom id
+# не подхватывает ключ из auth.json (тот же случай, что ANTHROPIC_API_KEY выше),
+# а TUI/serve стартуют из shell и не видят environment.d (его читает только
+# systemd --user). Маппим молча один раз из environment.d-файла.
+if [[ -z "${A6API_API_KEY:-}" ]]; then
+    _a6_key="$(cut -d= -f2- "$HOME/.config/environment.d/a6api.conf" 2>/dev/null)"
+    [[ -n "$_a6_key" ]] && export A6API_API_KEY="$_a6_key"
+    unset _a6_key
+fi
+
+# Ключ vercel (ai-gateway провайдер vercel, 21.12): тот же случай, что a6api —
+# плагин-установщик Vercel кладёт apiKey литералом в конфиг, мы вынесли в env-файл.
+if [[ -z "${VERCEL_API_KEY:-}" ]]; then
+    _vc_key="$(cut -d= -f2- "$HOME/.config/environment.d/vercel.conf" 2>/dev/null)"
+    [[ -n "$_vc_key" ]] && export VERCEL_API_KEY="$_vc_key"
+    unset _vc_key
+fi
