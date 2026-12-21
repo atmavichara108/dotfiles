@@ -1,6 +1,6 @@
 ---
 description: Meta-infra editor. Правит агентную инфраструктуру OpenCode из любого проекта. НЕ трогает код приложений.
-mode: subagent
+mode: all
 model: opencode-go/deepseek-v4.1-flash
 temperature: 0.1
 steps: 40
