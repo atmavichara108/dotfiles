@@ -185,7 +185,7 @@
     "a6api": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "a6api (GPT free, check-in)",
-      "options": { "baseURL": "https://a6api666.top/v1" },
+      "options": { "baseURL": "https://a6api666.top/v1", "apiKey": "{env:A6API_API_KEY}" },
       "models": {
         "gpt-6.2-sol": { "name": "GPT-6.2 Sol (a6api free)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true }
       }
