@@ -172,7 +172,10 @@
       "name": "Vercel AI Gateway",
       "options": { "baseURL": "https://ai-gateway.vercel.sh/v1" },
       "models": {
-        "google/gemini-2.5-flash-lite": { "name": "Gemini 2.5 Flash Lite", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
+        "google/gemini-2.5-flash-lite": { "name": "Gemini 2.5 Flash Lite", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
+        // Token Pass $5/мес (куплен владельцем 21.12): featured-модели, пробы 21.12 — обе живые (ответ «тест»).
+        "zai/glm-5.3": { "name": "GLM 5.3 (Token Pass, 20x)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
+        "deepseek/deepseek-v4.1-flash-1214": { "name": "DeepSeek V4.1 Flash 1214 (Token Pass, 10x)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
       }
     },
     // NOTE 2026-10-08 (спасено из stash@{4}): jev-1.13/jev-1.13-free включены Рудрой в консоли
