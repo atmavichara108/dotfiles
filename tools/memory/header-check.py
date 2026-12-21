@@ -28,7 +28,8 @@ import sys
 
 DEFAULT_DIR = os.path.expanduser("~/Projects/OpenCode-Vault/04-Memory")
 DATE_RE = re.compile(r"20\d{2}-\d{2}-\d{2}")
-TS_RE = re.compile(r"^timestamp:\s*(20\d{2}-\d{2}-\d{2})", re.M)
+TS_RE = re.compile(r"^timestamp:[ \t]*(20\d{2}-\d{2}-\d{2})[ \t]*$", re.M)
+TS_LINE_RE = re.compile(r"^timestamp:.*$", re.M)
 FM_RE = re.compile(r"^---\n.*?\n---\n", re.S)
 
 
@@ -42,13 +43,24 @@ def split(text):
 
 def body_last_date(text):
     _, body = split(text)
-    dates = DATE_RE.findall(body)
+    today = datetime.date.today().isoformat()
+    dates = [date for date in DATE_RE.findall(body)
+             if date <= today and valid_date(date)]
     return max(dates) if dates else None
+
+
+def valid_date(value):
+    try:
+        datetime.date.fromisoformat(value)
+        return True
+    except ValueError:
+        return False
 
 
 def header_date(text):
     m = TS_RE.search(split(text)[0])
-    return m.group(1) if m else None
+    value = m.group(1) if m else None
+    return value if value and valid_date(value) else None
 
 
 def scan(directory):
@@ -64,21 +76,30 @@ def scan(directory):
             continue
         total += 1
         head, last = header_date(text), body_last_date(text)
-        if head and last and head < last:
+        today = datetime.date.today().isoformat()
+        if not head:
+            drift.append((name, head, last or today))
+        elif head > today:
+            drift.append((name, head, today))
+        elif last and head < last:
             drift.append((name, head, last))
     return total, drift
 
 
 def fix(directory):
     changed = []
+    failed = []
     for name, head, last in scan(directory)[1]:
         path = os.path.join(directory, name)
         text = open(path, encoding="utf-8").read()
-        fm, body = split(text)
-        new_fm = TS_RE.sub(f"timestamp: {last}", fm, count=1)
-        open(path, "w", encoding="utf-8").write(new_fm + body)
+        updated = set_header_date(text, last)
+        if updated is None:
+            failed.append((name, "нет YAML frontmatter"))
+            continue
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(updated)
         changed.append((name, head, last))
-    return changed
+    return changed, failed
 
 
 def git(repo, *args):
@@ -87,8 +108,33 @@ def git(repo, *args):
     return p.returncode, p.stdout
 
 
+def staged_target(old, new):
+    """Дата новой записи либо дата правки; будущие упоминания — не дата правки."""
+    today = datetime.date.today().isoformat()
+    old_header = header_date(old)
+    old_dates = set(DATE_RE.findall(split(old)[1]))
+    new_dates = set(DATE_RE.findall(split(new)[1])) - old_dates
+    candidates = [date for date in new_dates
+                  if date <= today and valid_date(date)
+                  and (not old_header or date > old_header)]
+    return max(candidates) if candidates else today
+
+
+def set_header_date(text, target):
+    """Set timestamp in an existing frontmatter; return None if there is none."""
+    fm, body = split(text)
+    if not fm:
+        return None
+    if TS_LINE_RE.search(fm):
+        return TS_LINE_RE.sub(f"timestamp: {target}", fm, count=1) + body
+    closing = fm.rfind("\n---\n")
+    if closing < 0:
+        return None
+    return fm[:closing + 1] + f"timestamp: {target}\n" + fm[closing + 1:] + body
+
+
 def staged_problems(repo):
-    """[(path, old_header, подсказка_даты)] по staged-диффу; None — не git-репо."""
+    """[(path, staged_header, target)] по staged-диффу; None — не git-репо."""
     rc, out = git(repo, "diff", "--cached", "--name-only")
     if rc != 0:
         return None
@@ -104,17 +150,12 @@ def staged_problems(repo):
         _, body_new = split(new)
         if body_old == body_new:
             continue
-        old_header = header_date(old)
         new_header = header_date(new)
-        last = body_last_date(new)
+        target = staged_target(old, new)
         today = datetime.date.today().isoformat()
-        # timestamp has date precision. If a body is edited on the same day as
-        # the previous edit, an unchanged header already equals the required
-        # edit date; demanding a textual change is impossible without lying
-        # (e.g. writing tomorrow). A newer date in the body still takes priority.
-        expected = last if last and (not old_header or last > old_header) else today
-        if new_header != expected:
-            problems.append((path, new_header, last))
+        # Дата правки может быть новее даты добавленной записи, но не будущей.
+        if not new_header or not target <= new_header <= today:
+            problems.append((path, new_header, target))
     return problems
 
 
@@ -128,14 +169,26 @@ def staged(repo, strict):
         return 0
     if not problems:
         return 0
-    for path, head, last in problems:
+    fixable = []
+    unfixable = []
+    for path, head, target in problems:
+        rc, staged_text = git(repo, "show", f":{path}")
+        if rc == 0 and not split(staged_text)[0]:
+            unfixable.append(path)
+        else:
+            fixable.append(path)
         print(f"header-check: тело изменено, timestamp не обновлён: {path}"
-              f" (шапка {head or '—'}, последняя дата тела {last or '—'})")
-    # Готовые команды исправления: человек должен нажать, а не искать доку.
-    print("header-check: исправление: "
-          + FIX_HINT.format(prog=os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                              "header-check.py"),
-                            paths=" ".join(p for p, _, _ in problems)))
+              f" (шапка {head or '—'}, требуемая дата {target})")
+    if fixable:
+        # Готовые команды исправления: человек должен нажать, а не искать доку.
+        print("header-check: исправление: "
+              + FIX_HINT.format(prog=os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                  "header-check.py"),
+                                paths=" ".join(fixable)))
+    if unfixable:
+        print("header-check: автоисправление невозможно без YAML frontmatter: "
+              + ", ".join(unfixable))
+        print("header-check: добавьте frontmatter и `timestamp:` вручную")
     print("header-check: либо вручную — подтяни `timestamp:` в шапке к дате последней записи тела")
     if strict:
         print("header-check: FAIL (--strict) — шапка отстала от тела")
@@ -153,30 +206,26 @@ def staged_fix(repo):
     if not problems:
         print("header-check: staged-шапки согласованы, править нечего")
         return 0
-    today = datetime.date.today().isoformat()
     fixed = []
-    for path, head, last in problems:
+    for path, head, target in problems:
         rc, new = git(repo, "show", f":{path}")
         if rc != 0:
             continue
-        # Тело без новой даты (правка текста, не новая запись): ставим дату правки —
-        # иначе у гейта нет однозначного выхода, и его начнут обходить.
-        target = last if (last and (not head or last > head)) else today
-        fm, body = split(new)          # берём staged-версию: она и уйдёт в коммит
-        new_fm = TS_RE.sub(f"timestamp: {target}", fm, count=1)
-        if new_fm == fm:
+        # Цель уже вычислена проверкой из тех же HEAD и index, а не из новой шапки.
+        updated = set_header_date(new, target)  # берём staged-версию: она уйдёт в коммит
+        if updated is None:
+            print(f"header-check: не удалось исправить {path}: нет YAML frontmatter")
             continue
         full = os.path.join(repo, path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "w", encoding="utf-8") as fh:
-            fh.write(new_fm + body)
+            fh.write(updated)
         git(repo, "add", "--", path)
-        fixed.append((path, head, target, "дата последней записи тела"
-                      if target == last else "новой даты в теле нет — дата правки"))
+        fixed.append((path, head, target, "дата новой записи либо дата правки"))
     for path, head, target, why in fixed:
         print(f"  {path}: timestamp {head or '—'} → {target}  ({why})")
     print(f"подтянуто шапок: {len(fixed)}")
-    return 0
+    return 0 if len(fixed) == len(problems) else 1
 
 
 def main():
@@ -193,14 +242,22 @@ def main():
             return staged_fix(a.repo)
         return staged(a.repo, a.strict)
     if a.fix:
-        changed = fix(a.dir)
+        changed, failed = fix(a.dir)
         for name, head, last in changed:
             print(f"  {name}: timestamp {head} → {last}")
+        for name, reason in failed:
+            print(f"  {name}: не исправлен — {reason}")
         print(f"подтянуто шапок: {len(changed)}")
-        return 0
+        return 0 if not failed else 1
     total, drift = scan(a.dir)
     for name, head, last in drift:
-        print(f"  {name}: шапка {head} < тело {last}")
+        if not head:
+            detail = f"timestamp отсутствует; требуемая дата {last}"
+        elif head > datetime.date.today().isoformat():
+            detail = f"timestamp в будущем ({head}); требуемая дата не позже {last}"
+        else:
+            detail = f"timestamp {head} < дата записи {last}"
+        print(f"  {name}: {detail}")
     print(f"проверено {total} файлов, отстают {len(drift)}")
     return 1 if drift else 0
 
