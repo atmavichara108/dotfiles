@@ -4,8 +4,10 @@
 Для каждой строки реестра сессий проверяет по API:
   1. сессия жива (GET /api/session/<id> отвечает 200);
   2. её проект резолвится в каталог (GET /api/project → canonical);
-  3. в ЭТОМ каталоге есть агентский файл .opencode/agent/<агент>.md
-     (если агент указан в реестре).
+  3. агентский файл резолвится: проектные слои .opencode/agent/ и
+     .opencode/agents/, затем глобальный слой ~/.config/opencode/agent/
+     (нормализация имени: пробелы/точки/слэши → дефис; алиасы канона имён
+     agent-names.md: SerO → obsidian-servant, AllIs Maya → allismaya).
 Расхождение = инцидент класса «сессия не там» (факт vs реестр) в
 ~/.local/state/opencode/cop/incidents.jsonl + полный отчёт в report.tsv.
 
@@ -22,13 +24,24 @@ import sys
 import urllib.error
 import urllib.request
 
-REGISTRY = os.path.expanduser(
-    "~/Projects/OpenCode-Vault/04-Memory/peer-registry.md")
+REGISTRY = os.environ.get(
+    "SESSION_COP_REGISTRY",
+    os.path.expanduser("~/Projects/OpenCode-Vault/04-Memory/peer-registry.md"))
 STATE_DIR = os.path.expanduser("~/.local/state/opencode/cop")
 INCIDENTS_FILE = os.path.join(STATE_DIR, "incidents.jsonl")
 REPORT_FILE = os.path.join(STATE_DIR, "report.tsv")
 ENDPOINT = os.environ.get("OPENCODE_ENDPOINT", "http://127.0.0.1:49374")
 SERVICE_JSON = os.path.expanduser("~/.config/opencode/service.json")
+
+
+GLOBAL_AGENT_DIR = os.path.expanduser("~/.config/opencode/agent")
+
+# Алиасы имён агентов (канон имён — docs/org/agent-names.md, Р-Д-009):
+# имя в реестре ≠ имя файла агента. Ключ — нормализованное имя.
+AGENT_ALIASES = {
+    "sero": "obsidian-servant",   # ведомство UI/UX ecosys (Обсидиан), primary obsidian-servant.md
+    "allis-maya": "allismaya",    # Голос Корабля (мультиагент) → allismaya.md
+}
 
 
 def auth_headers():
@@ -49,6 +62,36 @@ def api_get(path):
         return e.code, None
     except Exception as e:  # noqa: BLE001
         return None, str(e)
+
+
+def normalize_agent(name: str) -> str:
+    """Имя агента реестра → имя файла агента.
+
+    «UI/UX-Dev» → ui-ux-dev, «Dr.Who» → dr-who, «AllIs Maya» → allismaya (алиас).
+    Слэш/пробелы/точки → дефис; затем явный алиас канона имён (Р-Д-009).
+    """
+    n = name.replace("**", "").strip().lower()
+    n = re.sub(r"[\s./]+", "-", n).strip("-")
+    return AGENT_ALIASES.get(n, n)
+
+
+def agent_file_candidates(agent: str, canonical: str | None) -> list[str]:
+    """Кандидаты файла агента: проектные слои → глобальный слой (ЦУ 22.12)."""
+    norm = normalize_agent(agent)
+    dirs: list[str] = []
+    if canonical:
+        dirs.append(os.path.join(canonical, ".opencode", "agent"))
+        dirs.append(os.path.join(canonical, ".opencode", "agents"))
+    dirs.append(GLOBAL_AGENT_DIR)
+    return [os.path.join(d, f"{norm}.md") for d in dirs]
+
+
+def resolve_agent_file(agent: str, canonical: str | None) -> str | None:
+    """Первый существующий файл агента по слоям (проект → глобальный) или None."""
+    for p in agent_file_candidates(agent, canonical):
+        if os.path.exists(p):
+            return p
+    return None
 
 
 def registry_rows():
@@ -103,17 +146,22 @@ def main():
             continue
         pid = d.get("projectID", "")
         canonical = idx.get(pid)
-        agent_norm = agent.replace(" ", "-").replace(".", "-").lower()
-        agent_file = os.path.expanduser(
-            os.path.join(canonical or "", ".opencode/agent",
-                         f"{agent_norm}.md")) if agent else ""
-        if agent and canonical and not os.path.exists(agent_file):
+        agent_file = ""
+        agent_candidates: list[str] = []
+        if agent and canonical:
+            agent_candidates = agent_file_candidates(agent, canonical)
+            agent_file = resolve_agent_file(agent, canonical) or ""
+            # Dr.Who — проектный агент Лабы (канон Р-007): при непустом canonical
+            # ошибкой не считается, даже если файл не найден (ЦУ 22.12)
+            if not agent_file and normalize_agent(agent) == "dr-who":
+                agent_file = f"{canonical} (Dr.Who — лаб-агент, Р-007)"
+        if agent and canonical and not agent_file:
             note = f"агент {agent} не резолвится в {canonical}"
             report.append((sid, agent, home, canonical or pid, note))
             divergences.append({"ts": int(_now()), "class": "agent-not-resolvable",
                                 "sid": sid, "agent": agent,
                                 "project": canonical or pid,
-                                "file": agent_file})
+                                "file": agent_candidates[0] if agent_candidates else ""})
         elif home and canonical and not canonical.startswith(home.rstrip("/")) \
                 and not home.startswith("~"):
             note = f"каталог {canonical} != реестровый {home}"
