@@ -1051,14 +1051,24 @@ class Broker:
         from telethon.tl.functions.channels import JoinChannelRequest
         result, detail = "error", ""
         try:
+            # канон — id дискуссионной группы (join_allow); резолвим именно её.
+            # @username в join_allow — это username КАНАЛА (не группы!): как
+            # резолв-фолбэк допустим только если marked id совпал с canon
+            # (дефект 22.12: username вёл в канал @msk_rabota, не в дискуссию).
             ent = None
-            if uname:
-                try:
-                    ent = await self.client.get_entity(str(uname))
-                except Exception:  # noqa: BLE001 — резолв по id ниже
-                    ent = None
-            if ent is None:
+            try:
                 ent = await self.client.get_entity(int(canon))
+            except Exception:  # noqa: BLE001 — фолбэк на username ниже
+                ent = None
+            if ent is not None and self._marked_id(ent) != int(canon):
+                ent = None
+            if ent is None and uname:
+                ent = await self.client.get_entity(str(uname))
+                if self._marked_id(ent) != int(canon):
+                    raise ValueError(
+                        f"join: @{uname} ведёт не на {canon} — отказ")
+            if ent is None:
+                raise ValueError(f"join: не удалось разрешить {canon}")
             await self.client(JoinChannelRequest(ent))
             result = "ok"
         except UserAlreadyParticipantError:
