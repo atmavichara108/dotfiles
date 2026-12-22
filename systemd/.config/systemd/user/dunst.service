@@ -17,6 +17,7 @@ ExecStart=/usr/bin/dunst
 # уходили в пустоту (watch.service: "Notifications ... unit failed").
 Restart=always
 RestartSec=3s
+StartLimitIntervalSec=0
 # DISPLAY/:0 подхватывается из user-окружения (systemctl --user show-environment);
 # отдельный systemd-юнит нужен потому, что D-Bus-активация dunst сломана:
 #   org.knopwob.dunst.service "not named after the D-Bus name
