@@ -58,6 +58,21 @@ test("secret: .env, но НЕ .env.example", () => {
   assert.equal(isSecretPath("/home/x/proj/.env.template"), false)
 })
 
+test("secret: проектные env-файлы с префиксом имени (b2b, vakhta) — инцидент 22.12", () => {
+  assert.equal(isSecretPath("/home/x/proj/data-private/crm/b2b.env"), true)
+  assert.equal(isSecretPath("/home/x/proj/data-private/crm/vakhta.env"), true)
+  assert.equal(isSecretPath("data-private/crm/b2b.env"), true)
+  assert.equal(isSecretPath("/home/x/proj/b2b.env.example"), false)
+  assert.equal(isSecretPath("/home/x/proj/env.txt"), false)
+  assert.equal(isSecretPath("/home/x/proj/myenv"), false)
+})
+
+test("bash: чтение проектного env-файла блокируется", () => {
+  assert.equal(bashReadsSecret("cat data-private/crm/b2b.env"), true)
+  assert.equal(bashReadsSecret("python3 -c 'open(\"data-private/crm/vakhta.env\")'"), true)
+  assert.equal(bashReadsSecret('echo "b2b.env"'), false)
+})
+
 test("secret: pem / credentials / ssh", () => {
   assert.equal(isSecretPath("/tmp/a/key.pem"), true)
   assert.equal(isSecretPath("/tmp/a/credentials.json"), true)
