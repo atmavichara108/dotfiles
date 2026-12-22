@@ -1003,6 +1003,91 @@ class Broker:
         return {"ok": True, "chat_id": int(f"-100{cid_bare}"),
                 "message_id": int(m.id)}
 
+    async def join(self, profile, target):
+        """Вступление в дискуссионную группу (22.12, слово Смотрителя HR).
+
+        Жёсткие рамки: только профиль hr; только три группы из join_allow
+        (и они же должны быть в targets.json); одна попытка на группу (без
+        ретраев и массовых вступлений); строка аудита кто/когда/группа/
+        результат — в журнал профиля + join-attempts.json.
+        """
+        prof = self._prof(profile)
+        if prof.get("name") != "hr":
+            raise ValueError("join: разрешён только профиль hr")
+        if target in (None, "", "chat"):
+            raise ValueError("join: target (id или @username группы) обязателен")
+        norm = tg_profile.normalize_target(target)
+        allow = prof.get("join_allow") or {}
+        canon, uname = None, ""
+        for gid, gu in allow.items():
+            names = {str(gid).strip().lower(),
+                     str(gu).strip().lstrip("@").lower()}
+            if norm in names:
+                canon, uname = str(gid).strip().lower(), str(gu).strip().lstrip("@")
+                break
+        if canon is None:
+            raise ValueError(
+                f"join: {target!r} не в join_allow профиля hr — отказ без сети")
+        wl = {tg_profile.normalize_target(x) for x in tg_profile.load_targets(prof)}
+        if canon not in wl:
+            raise ValueError(
+                f"join: {canon} не в whitelist targets.json — отказ без сети")
+        attempts_path = os.path.join(_expand(prof["state_dir"]),
+                                     "join-attempts.json")
+        attempts = {}
+        if os.path.exists(attempts_path):
+            try:
+                with open(attempts_path, encoding="utf-8") as f:
+                    attempts = json.load(f)
+            except Exception:
+                raise ValueError("join: join-attempts.json повреждён — отказ")
+            if canon in attempts:
+                prev = attempts[canon] or {}
+                raise ValueError(
+                    f"join: попытка для {canon} уже была "
+                    f"({prev.get('result')}, {prev.get('ts_iso')}) — "
+                    "одна попытка на группу")
+        from telethon.errors import UserAlreadyParticipantError
+        from telethon.tl.functions.channels import JoinChannelRequest
+        result, detail = "error", ""
+        try:
+            ent = None
+            if uname:
+                try:
+                    ent = await self.client.get_entity(str(uname))
+                except Exception:  # noqa: BLE001 — резолв по id ниже
+                    ent = None
+            if ent is None:
+                ent = await self.client.get_entity(int(canon))
+            await self.client(JoinChannelRequest(ent))
+            result = "ok"
+        except UserAlreadyParticipantError:
+            result = "already"
+        except Exception as exc:  # noqa: BLE001 — одна попытка, без ретраев
+            detail = f"{type(exc).__name__}: {exc}"
+        now = time.time()
+        ts_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+        rec = {"ts": int(now), "ts_iso": ts_iso, "who": "profile:hr",
+               "group": canon, "result": result}
+        if detail:
+            rec["detail"] = detail[:300]
+        attempts[canon] = rec
+        try:
+            os.makedirs(os.path.dirname(attempts_path), mode=0o700, exist_ok=True)
+            tmp = attempts_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(attempts, f, ensure_ascii=False, indent=1)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, attempts_path)
+        except OSError:
+            pass
+        tg_profile.journal_append(
+            {"action": "join", "group": canon, "result": result,
+             **({"detail": detail[:200]} if detail else {})}, prof)
+        if result == "error":
+            raise ValueError(f"join {canon}: отказ/ошибка — {detail[:200]}")
+        return {"ok": True, "group": canon, "result": result, "ts": ts_iso}
+
     async def download(self, profile, target, message_id):
         """Скачать медиа сообщения по явному запросу (спека
         docs/specs/tg-broker-download.md): белый список image/*+pdf,
@@ -1666,6 +1751,7 @@ class Broker:
                              "message_id", "id"},
                 "discussion": {"op", "profile", "target", "chat", "address",
                                "message_id", "id"},
+                "join": {"op", "profile", "target", "chat", "address"},
                 "download_to": {"op", "profile", "target", "chat", "address",
                                 "message_id", "id", "dest", "filename"},
                 "watch": {"op", "profile", "target", "chat", "address", "min_id"},
@@ -1734,6 +1820,8 @@ class Broker:
                 res = await self.discussion(
                     profile, target,
                     req.get("message_id") or req.get("id"))
+            elif op == "join":
+                res = await self.join(profile, target)
             elif op == "download":
                 res = await self.download(
                     profile, target,

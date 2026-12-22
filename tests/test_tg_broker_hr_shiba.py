@@ -201,3 +201,97 @@ def test_discussion_resolves_comment_target(tmp_path):
     b.client = _C()
     res = asyncio.run(b.discussion("ssa", "@chan", 10))
     assert res == {"ok": True, "chat_id": -1001234567, "message_id": 777}
+
+
+class _JoinClient:
+    def __init__(self, already=False):
+        self.calls = 0
+        self.already = already
+
+    async def get_entity(self, target):
+        return types.SimpleNamespace(id=1234567, title="grp")
+
+    async def __call__(self, req):
+        self.calls += 1
+        if self.already:
+            from telethon.errors import UserAlreadyParticipantError
+            raise UserAlreadyParticipantError(request=None)
+        return types.SimpleNamespace()
+
+
+def _mk_join(tmp_path, with_wl=True):
+    b = _mk(tmp_path)
+    wl = ["@msk_rabota"]
+    if with_wl:
+        wl += ["-1001350442234", "-1001654074911", "-1002571010745"]
+    (tmp_path / "targets.json").write_text(json.dumps({"targets": wl}), encoding="utf-8")
+    b.client = _JoinClient()
+    return b
+
+
+def test_join_hr_allowed_group_ok_and_audit(tmp_path):
+    b = _mk_join(tmp_path)
+    res = asyncio.run(b.join("hr", "-1001350442234"))
+    assert res["ok"] is True and res["result"] == "ok"
+    assert b.client.calls == 1
+    att = json.loads((tmp_path / "hr-tg" / "join-attempts.json").read_text(encoding="utf-8"))
+    rec = att["-1001350442234"]
+    assert rec["who"] == "profile:hr" and rec["group"] == "-1001350442234"
+    assert "ts_iso" in rec and rec["result"] == "ok"
+    jl = [json.loads(l) for l in (tmp_path / "hr-tg" / "journal.jsonl").read_text().splitlines() if l.strip()]
+    assert any(r.get("action") == "join" and r.get("result") == "ok" for r in jl)
+
+
+def test_join_username_maps_to_group(tmp_path):
+    b = _mk_join(tmp_path)
+    res = asyncio.run(b.join("hr", "@msk_rabota"))
+    assert res["ok"] is True and res["group"] == "-1001350442234"
+
+
+def test_join_second_attempt_refused_no_network(tmp_path):
+    b = _mk_join(tmp_path)
+    asyncio.run(b.join("hr", "-1001350442234"))
+    calls = b.client.calls
+    try:
+        asyncio.run(b.join("hr", "-1001350442234"))
+        assert False, "ожидали отказ"
+    except ValueError as exc:
+        assert "одна попытка на группу" in str(exc)
+    assert b.client.calls == calls
+
+
+def test_join_refuses_other_target_no_network(tmp_path):
+    b = _mk_join(tmp_path)
+    try:
+        asyncio.run(b.join("hr", "-1009999999999"))
+        assert False
+    except ValueError as exc:
+        assert "не в join_allow" in str(exc)
+    assert b.client.calls == 0
+
+
+def test_join_refuses_non_hr_profile(tmp_path):
+    b = _mk_join(tmp_path)
+    try:
+        asyncio.run(b.join("ssa", "-1001350442234"))
+        assert False
+    except ValueError as exc:
+        assert "только профиль hr" in str(exc)
+    assert b.client.calls == 0
+
+
+def test_join_refuses_not_in_targets_whitelist(tmp_path):
+    b = _mk_join(tmp_path, with_wl=False)
+    try:
+        asyncio.run(b.join("hr", "-1001654074911"))
+        assert False
+    except ValueError as exc:
+        assert "не в whitelist targets.json" in str(exc)
+    assert b.client.calls == 0
+
+
+def test_join_already_participant_is_success(tmp_path):
+    b = _mk_join(tmp_path)
+    b.client = _JoinClient(already=True)
+    res = asyncio.run(b.join("hr", "-1002571010745"))
+    assert res["ok"] is True and res["result"] == "already"
