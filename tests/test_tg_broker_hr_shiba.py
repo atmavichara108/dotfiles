@@ -209,7 +209,10 @@ class _JoinClient:
         self.already = already
 
     async def get_entity(self, target):
-        return types.SimpleNamespace(id=1234567, title="grp")
+        s = str(target)
+        if s.startswith("-100"):
+            return types.SimpleNamespace(id=int(s[4:]), megagroup=True, title="grp")
+        return types.SimpleNamespace(id=1234567, megagroup=True, title="grp")
 
     async def __call__(self, req):
         self.calls += 1
@@ -295,3 +298,26 @@ def test_join_already_participant_is_success(tmp_path):
     b.client = _JoinClient(already=True)
     res = asyncio.run(b.join("hr", "-1002571010745"))
     assert res["ok"] is True and res["result"] == "already"
+
+
+def test_join_username_mismatch_refused_no_join(tmp_path):
+    b = _mk_join(tmp_path)
+
+    class _C:
+        calls = 0
+
+        async def get_entity(self, target):
+            if str(target).startswith("-100"):
+                raise RuntimeError("not cached")
+            return types.SimpleNamespace(id=1234567, megagroup=True)
+
+        async def __call__(self, req):
+            self.calls += 1
+
+    b.client = _C()
+    try:
+        asyncio.run(b.join("hr", "-1001350442234"))
+        assert False, "ожидали отказ"
+    except ValueError as exc:
+        assert "ведёт не на" in str(exc)
+    assert b.client.calls == 0
