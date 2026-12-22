@@ -177,6 +177,13 @@ PROFILES = {
             "-1001350442234": "msk_rabota",
             "-1001654074911": "vahta_info",
             "-1002571010745": "moskvarabota",
+            # 22.12 раунд 2 (слово Смотрителя HR, hr-ic-whitelist-round2-1222)
+            "-1001580503663": "proclever_vaxta",
+            "-1001520114122": "rabota_vakansii_vahtovik",
+            "-1002118038288": "Rusexpertvahta",
+            "-1001232705359": "rabotamigrantam",
+            "-1001225729127": "poisk_raboty_otzyv",
+            "-1001822676046": "svarshchiki_rabota",
         },
         "journal": "journal.jsonl",
     },
