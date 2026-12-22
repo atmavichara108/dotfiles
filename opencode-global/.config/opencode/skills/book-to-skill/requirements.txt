@@ -1,0 +1,15 @@
+# book-to-skill — закреплённые зависимости рантайма (Р-041: lockfile обязателен)
+# Набор = то, на чём прогнаны 1140 тестов upstream 19.12 (venv песочницы, минус pytest)
+beautifulsoup4==4.15.0
+cffi==2.1.1
+charset-normalizer==3.5.3
+cryptography==51.0.1
+ebooklib==0.21
+lxml==6.2.1
+pdf-inspector==1.27.2
+pdfminer-six==20260107
+pycparser==3.12
+pypdf==7.4.2
+python-docx==1.2.0
+soupsieve==4.1.6
+typing-extensions==4.16.0

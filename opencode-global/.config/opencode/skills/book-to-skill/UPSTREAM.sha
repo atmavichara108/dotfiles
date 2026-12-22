@@ -1,0 +1,20 @@
+upstream: https://github.com/virgiliojr94/book-to-skill
+commit: 9baabdea8d47218fd7041d11df57949bd5da656e
+date: 2026-12-20T14:03:28-04:00
+version: 2.2.0 (pyproject.toml)
+license: MIT (LICENSE.md — только конвертер, не содержимое книг)
+security: SECURITY-NOTICE.md — официальное репо virgiliojr94/book-to-skill;
+  подделка Leutenegger/book-to-skill запрещена (кража кошельков)
+vendored_by: Spellmaster (кафедра заклинаний), 2026-12-19
+policy:
+  - Файловый режим (Mode 1) — основной: локальные книги/доки владельца.
+  - Search & Read (MCP libgen) ОТКЛЮЧЁН в нашем развертывании: сеть + авторские
+    права. BOOK_TO_SKILL_REMOTE_POLICY запрещает провайдеров; search-режим не звать.
+  - Сгенерированные скиллы сторонних книг — приватные, не публиковать (MIT
+    покрывает конвертер, не текст книг).
+  - Правки вендоренного кода не вносятся; апгрейд = новая ревизия upstream + заявка.
+deps:
+  python: ">=3.9"
+  venv: ~/.local/share/book-to-skill/venv (создаётся по DEPLOYMENT.md)
+  requirements: requirements.txt (закреплённые версии, Р-041)
+  форматы: pdf (pdf-inspector/pypdf/pdfminer.six) · epub (ebooklib/bs4) · docx (python-docx) · html (trafilatura, опц.) · md/txt/rst/rtf — stdlib
