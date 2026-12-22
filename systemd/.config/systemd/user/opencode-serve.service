@@ -4,16 +4,17 @@ Documentation=https://opencode.ai
 After=network.target
 # INC-37 (22.12, хвост от УАС): если порт 49374 держит serve из tmux-спавна,
 # юнит с TimeoutStartSec=0 висел в activating/start-pre бесконечно. Теперь
-# ExecStartPre ждёт ограниченно (90с), затем ЯВНО падает с сообщением в журнал;
-# RestartPreventExitStatus=1 — чтобы не крутить бесконечный цикл попыток, а
-# оставить юнит в честном failed (живой tmux-serve при этом продолжает работать).
-# Позже порт освободится — поднять юнит вручную: systemctl --user start opencode-serve.
+# ожидание порта ограничено 90с и живёт в ExecStart-обёртке (sh → wait → exec
+# serve): по истечении — явная ошибка в журнал и exit 1 главного процесса.
+# RestartPreventExitStatus=1 ловит этот exit 1 (у ExecStartPre не ловил) и
+# оставляет юнит в честном failed без цикла перезапусков; живой tmux-serve
+# при этом продолжает работать. Позже порт освободится — поднять вручную:
+# systemctl --user start opencode-serve.
 
 [Service]
 Type=simple
-# Ждать, пока порт 49374 освободится: максимум 90с (18×5с), потом явная ошибка
-ExecStartPre=/bin/sh -c 'i=0; until ! ss -ltn | grep -q ":49374 "; do i=$((i+1)); if [ "$i" -ge 18 ]; then echo "opencode-serve: порт 49374 занят >90с — вероятно, его держит serve из tmux-спавна; юнит не стартует (см. INC-37). Освободится — systemctl --user start opencode-serve" >&2; exit 1; fi; sleep 5; done'
-ExecStart=%h/.opencode/bin/opencode serve --service --hostname 127.0.0.1 --port 49374
+# Ждать порт максимум 90с (18×5с), затем явная ошибка exit 1; иначе exec serve
+ExecStart=/bin/sh -c 'i=0; while ss -ltn | grep -q ":49374 "; do i=$((i+1)); if [ "$i" -ge 18 ]; then echo "opencode-serve: порт 49374 занят >90с — вероятно, его держит serve из tmux-спавна; юнит не стартует (см. INC-37). Освободится — systemctl --user start opencode-serve" >&2; exit 1; fi; sleep 5; done; exec %h/.opencode/bin/opencode serve --service --hostname 127.0.0.1 --port 49374'
 TimeoutStartSec=0
 RestartPreventExitStatus=1
 # Прокси для апстримов (nvidia и др.): nvidia отдаёт 451 с RU-адреса и 200 только
