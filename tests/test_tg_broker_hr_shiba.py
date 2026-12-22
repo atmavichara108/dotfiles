@@ -181,3 +181,23 @@ def test_hr_download_mp4_too_large_still_refused(tmp_path):
     except ValueError as exc:
         assert "больше лимита" in str(exc)
     assert b.client.downloaded is False
+
+
+def test_discussion_resolves_comment_target(tmp_path):
+    """Комментарий = send в дискуссию канала с reply_to; op discussion даёт
+    chat_id дискуссии и message_id обсуждения поста."""
+    b = _mk(tmp_path)
+
+    class _C:
+        async def get_entity(self, target):
+            return types.SimpleNamespace(id=12345)
+
+        async def __call__(self, req):
+            return types.SimpleNamespace(messages=[
+                types.SimpleNamespace(
+                    id=777,
+                    peer_id=types.SimpleNamespace(channel_id=1234567))])
+
+    b.client = _C()
+    res = asyncio.run(b.discussion("ssa", "@chan", 10))
+    assert res == {"ok": True, "chat_id": -1001234567, "message_id": 777}

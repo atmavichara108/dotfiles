@@ -974,6 +974,35 @@ class Broker:
                         "out": bool(getattr(m, "out", False)), "row": row})
         return {"ok": True, "count": len(out), "target": title, "messages": out}
 
+    async def discussion(self, profile, target, message_id):
+        """Сообщение-обсуждение поста канала (для комментариев, 22.12).
+
+        Комментарий в Telegram = send в дискуссионную группу канала с reply_to
+        на сообщение обсуждения. Операция находит это сообщение:
+        {ok, chat_id, message_id} — chat_id дискуссионной группы, message_id
+        для reply_to. Метаданные, без отправки.
+        """
+        from telethon.tl.functions.messages import GetDiscussionMessageRequest
+        if not message_id:
+            raise ValueError("discussion: message_id поста обязателен")
+        if target in (None, "", "chat"):
+            raise ValueError("discussion: target (канал @username|id) обязателен")
+        ent = await self._resolve_entity(profile, target)
+        res = await self.client(GetDiscussionMessageRequest(
+            peer=ent, msg_id=int(message_id)))
+        msgs = getattr(res, "messages", None) or []
+        if not msgs:
+            raise ValueError(
+                f"у поста {message_id} нет обсуждения (комментарии выключены?)")
+        m = msgs[0]
+        pid = getattr(m, "peer_id", None)
+        cid_bare = (getattr(pid, "channel_id", None)
+                    or getattr(pid, "chat_id", None)) if pid is not None else None
+        if not cid_bare:
+            raise ValueError("discussion: не удалось определить чат обсуждения")
+        return {"ok": True, "chat_id": int(f"-100{cid_bare}"),
+                "message_id": int(m.id)}
+
     async def download(self, profile, target, message_id):
         """Скачать медиа сообщения по явному запросу (спека
         docs/specs/tg-broker-download.md): белый список image/*+pdf,
@@ -1635,6 +1664,8 @@ class Broker:
                 "chat_info": {"op", "profile", "target", "chat", "address"},
                 "download": {"op", "profile", "target", "chat", "address",
                              "message_id", "id"},
+                "discussion": {"op", "profile", "target", "chat", "address",
+                               "message_id", "id"},
                 "download_to": {"op", "profile", "target", "chat", "address",
                                 "message_id", "id", "dest", "filename"},
                 "watch": {"op", "profile", "target", "chat", "address", "min_id"},
@@ -1699,6 +1730,10 @@ class Broker:
                 res = await self.download_to(
                     profile, target, req.get("message_id") or req.get("id"),
                     req.get("dest"), req.get("filename"))
+            elif op == "discussion":
+                res = await self.discussion(
+                    profile, target,
+                    req.get("message_id") or req.get("id"))
             elif op == "download":
                 res = await self.download(
                     profile, target,
