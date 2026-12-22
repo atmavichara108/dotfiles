@@ -321,3 +321,47 @@ def test_join_username_mismatch_refused_no_join(tmp_path):
     except ValueError as exc:
         assert "ведёт не на" in str(exc)
     assert b.client.calls == 0
+
+
+def test_leave_hr_allowed_group_ok_and_audit(tmp_path):
+    b = _mk(tmp_path)
+    b.client = _JoinClient()
+    res = asyncio.run(b.leave("hr", "-1001822676046"))
+    assert res["ok"] is True and res["result"] == "ok" and b.client.calls == 1
+    att = json.loads((tmp_path / "hr-tg" / "leave-attempts.json").read_text(encoding="utf-8"))
+    assert att["-1001822676046"]["result"] == "ok" and att["-1001822676046"]["who"] == "profile:hr"
+    jl = [json.loads(l) for l in (tmp_path / "hr-tg" / "journal.jsonl").read_text().splitlines() if l.strip()]
+    assert any(r.get("action") == "leave" and r.get("result") == "ok" for r in jl)
+
+
+def test_leave_username_maps_to_group(tmp_path):
+    b = _mk(tmp_path)
+    b.client = _JoinClient()
+    res = asyncio.run(b.leave("hr", "@poisk_raboty_otzyv"))
+    assert res["ok"] is True and res["group"] == "-1001225729127"
+
+
+def test_leave_second_attempt_refused_no_network(tmp_path):
+    b = _mk(tmp_path)
+    b.client = _JoinClient()
+    asyncio.run(b.leave("hr", "-1001822676046"))
+    calls = b.client.calls
+    try:
+        asyncio.run(b.leave("hr", "-1001822676046"))
+        assert False
+    except ValueError as exc:
+        assert "одна попытка на группу" in str(exc)
+    assert b.client.calls == calls
+
+
+def test_leave_refuses_other_target_and_non_hr(tmp_path):
+    b = _mk(tmp_path)
+    b.client = _JoinClient()
+    for prof, tgt, frag in (("hr", "-1001350442234", "не в leave_allow"),
+                            ("ssa", "-1001822676046", "только профиль hr")):
+        try:
+            asyncio.run(b.leave(prof, tgt))
+            assert False
+        except ValueError as exc:
+            assert frag in str(exc)
+    assert b.client.calls == 0

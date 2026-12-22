@@ -185,6 +185,13 @@ PROFILES = {
             "-1001225729127": "poisk_raboty_otzyv",
             "-1001822676046": "svarshchiki_rabota",
         },
+        # 22.12 слово владельца через Смотрителя HR (hr-ic-leave-wrong-niche-1222):
+        # выйти из двух внепрофильных групп (сварка/монтаж — вне ниши «склад»);
+        # только hr, одна попытка на группу, аудит.
+        "leave_allow": {
+            "-1001822676046": "svarshchiki_rabota",
+            "-1001225729127": "poisk_raboty_otzyv",
+        },
         "journal": "journal.jsonl",
     },
     "eva": {

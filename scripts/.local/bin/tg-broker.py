@@ -1003,6 +1003,89 @@ class Broker:
         return {"ok": True, "chat_id": int(f"-100{cid_bare}"),
                 "message_id": int(m.id)}
 
+    async def leave(self, profile, target):
+        """Выход из дискуссионной группы (22.12, слово владельца/Смотрителя HR).
+
+        Рамки: только профиль hr; только leave_allow (две внепрофильные группы);
+        одна попытка на группу, без ретраев; строка аудита кто/когда/группа/
+        результат — в журнал профиля + leave-attempts.json.
+        """
+        prof = self._prof(profile)
+        if prof.get("name") != "hr":
+            raise ValueError("leave: разрешён только профиль hr")
+        if target in (None, "", "chat"):
+            raise ValueError("leave: target (id или @username группы) обязателен")
+        norm = tg_profile.normalize_target(target)
+        allow = prof.get("leave_allow") or {}
+        canon, uname = None, ""
+        for gid, gu in allow.items():
+            names = {str(gid).strip().lower(),
+                     str(gu).strip().lstrip("@").lower()}
+            if norm in names:
+                canon, uname = str(gid).strip().lower(), str(gu).strip().lstrip("@")
+                break
+        if canon is None:
+            raise ValueError(
+                f"leave: {target!r} не в leave_allow профиля hr — отказ без сети")
+        attempts_path = os.path.join(_expand(prof["state_dir"]),
+                                     "leave-attempts.json")
+        attempts = {}
+        if os.path.exists(attempts_path):
+            try:
+                with open(attempts_path, encoding="utf-8") as f:
+                    attempts = json.load(f)
+            except Exception:
+                raise ValueError("leave: leave-attempts.json повреждён — отказ")
+            if canon in attempts:
+                prev = attempts[canon] or {}
+                raise ValueError(
+                    f"leave: попытка для {canon} уже была "
+                    f"({prev.get('result')}, {prev.get('ts_iso')}) — "
+                    "одна попытка на группу")
+        from telethon.tl.functions.channels import LeaveChannelRequest
+        result, detail = "error", ""
+        try:
+            ent = None
+            try:
+                ent = await self.client.get_entity(int(canon))
+            except Exception:  # noqa: BLE001 — фолбэк на username ниже
+                ent = None
+            if ent is not None and self._marked_id(ent) != int(canon):
+                ent = None
+            if ent is None and uname:
+                ent = await self.client.get_entity(str(uname))
+                if self._marked_id(ent) != int(canon):
+                    raise ValueError(
+                        f"leave: @{uname} ведёт не на {canon} — отказ")
+            if ent is None:
+                raise ValueError(f"leave: не удалось разрешить {canon}")
+            await self.client(LeaveChannelRequest(ent))
+            result = "ok"
+        except Exception as exc:  # noqa: BLE001 — одна попытка, без ретраев
+            detail = f"{type(exc).__name__}: {exc}"
+        now = time.time()
+        ts_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+        rec = {"ts": int(now), "ts_iso": ts_iso, "who": "profile:hr",
+               "group": canon, "result": result}
+        if detail:
+            rec["detail"] = detail[:300]
+        attempts[canon] = rec
+        try:
+            os.makedirs(os.path.dirname(attempts_path), mode=0o700, exist_ok=True)
+            tmp = attempts_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(attempts, f, ensure_ascii=False, indent=1)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, attempts_path)
+        except OSError:
+            pass
+        tg_profile.journal_append(
+            {"action": "leave", "group": canon, "result": result,
+             **({"detail": detail[:200]} if detail else {})}, prof)
+        if result == "error":
+            raise ValueError(f"leave {canon}: отказ/ошибка — {detail[:200]}")
+        return {"ok": True, "group": canon, "result": result, "ts": ts_iso}
+
     async def join(self, profile, target):
         """Вступление в дискуссионную группу (22.12, слово Смотрителя HR).
 
@@ -1762,6 +1845,7 @@ class Broker:
                 "discussion": {"op", "profile", "target", "chat", "address",
                                "message_id", "id"},
                 "join": {"op", "profile", "target", "chat", "address"},
+                "leave": {"op", "profile", "target", "chat", "address"},
                 "download_to": {"op", "profile", "target", "chat", "address",
                                 "message_id", "id", "dest", "filename"},
                 "watch": {"op", "profile", "target", "chat", "address", "min_id"},
@@ -1832,6 +1916,8 @@ class Broker:
                     req.get("message_id") or req.get("id"))
             elif op == "join":
                 res = await self.join(profile, target)
+            elif op == "leave":
+                res = await self.leave(profile, target)
             elif op == "download":
                 res = await self.download(
                     profile, target,
