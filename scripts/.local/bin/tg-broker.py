@@ -632,6 +632,31 @@ class Broker:
             return norm
         return None
 
+    def _require_read_target(self, prof, target, window=None):
+        """Цель для ЧТЕНИЯ (read/download) целевого профиля.
+
+        То же, что `_require_target` (targets.json + observed-окно), плюс
+        read-scoped цели `topic_scoped_targets` — они разрешены ТОЛЬКО на
+        чтение/выгрузку и в send/send_file не попадают (политика записи не
+        расширяется: 22.12, шина рекрутинга — портал только read+download).
+        """
+        if prof.get("targeted"):
+            if target in (None, "", "chat"):
+                raise ValueError(
+                    f"профиль {prof['name']}: цель (target) обязательна "
+                    f"(@username или числовой id чата)")
+            norm = tg_profile.normalize_target(target)
+            scoped = {str(k) for k in (prof.get("topic_scoped_targets") or {})}
+            allowed = set(tg_profile.load_targets(prof)) | scoped
+            if window is not None:
+                allowed |= self._observed_targets(window)
+            if norm not in allowed:
+                raise ValueError(
+                    f"профиль {prof['name']}: цель {target!r} не в белом "
+                    f"списке {prof.get('targets_file')} — отказ без сети")
+            return norm
+        return None
+
     def _observed_targets(self, seconds):
         """Адреса из журнала наблюдений, свежее не более `seconds` назад."""
         now = time.time()
@@ -665,6 +690,35 @@ class Broker:
             raise ValueError(
                 f"не удалось разрешить цель {target!r}: "
                 f"{type(exc).__name__}: {exc}")
+
+    @staticmethod
+    def _int_topic(topic):
+        try:
+            return int(topic)
+        except (TypeError, ValueError):
+            raise ValueError(f"topic должен быть числом, получено {topic!r}")
+
+    def _check_target_topic(self, prof, target_norm, topic):
+        """Топик для targeted-цели (профиль hr, 22.12, шина рекрутинга).
+
+        Если цель объявлена в `topic_scoped_targets` — её можно читать только
+        в перечисленных топиках (и без topic такой чат не читается). Иначе —
+        как раньше: topic опционален; задан — нормализуем в число.
+        """
+        scoped = (prof.get("topic_scoped_targets") or {}).get(str(target_norm))
+        if scoped is None:
+            return None if topic is None else self._int_topic(topic)
+        allowed = sorted({int(x) for x in scoped})
+        if topic is None:
+            raise ValueError(
+                f"профиль {prof['name']}: цель {target_norm} читается только в "
+                f"топиках {allowed} — укажи topic")
+        t = self._int_topic(topic)
+        if t not in allowed:
+            raise ValueError(
+                f"профиль {prof['name']}: чтение {target_norm} только в топиках "
+                f"{allowed} — отказ")
+        return t
 
     def _check_topic(self, prof, target, for_send=True):
         if target in (None, "", "chat"):
@@ -821,17 +875,20 @@ class Broker:
             # hr-режим: цель — @username или числовой id, обязательна, в белом
             # списке (проверка локальная — без сети); сущность резолвится по
             # сети только после прохождения белого списка.
-            target_norm = self._require_target(
+            target_norm = self._require_read_target(
                 prof, target, window=OBSERVED_READ_WINDOW)
+            # 22.12: topic для targeted-цели (шина рекрутинга: портал, 332)
+            topic_id = self._check_target_topic(prof, target_norm, topic)
             ent = await self._resolve_entity(profile, target_norm)
             msgs = []
             async for m in self.client.iter_messages(
-                    ent, limit=int(limit), min_id=int(min_id)):
+                    ent, limit=int(limit), min_id=int(min_id),
+                    **({"reply_to": topic_id} if topic_id is not None else {})):
                 msgs.append(m)
             out = []
             for m in sorted(msgs, key=lambda x: x.id):
                 row = _row(m, prof)
-                out.append({"id": m.id, "topic": None, "date": row["date"],
+                out.append({"id": m.id, "topic": topic_id, "date": row["date"],
                             "from": row["from"], "text": m.text or "",
                             "out": bool(getattr(m, "out", False)),
                             "row": row})
@@ -923,8 +980,9 @@ class Broker:
         лимит 20 МБ, имя из id+расширения по mime (не из file.name),
         атомарно .part+replace, 0700/0600, ошибки внятные."""
         prof = self._prof(profile)
+        target_norm = None
         if prof.get("targeted"):
-            target_norm = self._require_target(
+            target_norm = self._require_read_target(
                 prof, target, window=OBSERVED_READ_WINDOW)
             ent = await self._resolve_entity(profile, target_norm)
             target_part = str(target_norm)
@@ -946,6 +1004,17 @@ class Broker:
         msg = await self.client.get_messages(ent, ids=int(message_id))
         if msg is None:
             raise ValueError(f"сообщение {message_id} не найдено")
+        if prof.get("targeted"):
+            # scoped-цель (шина: портал → только топик 332): сообщение обязано
+            # принадлежать разрешённому топику (проверка до скачивания)
+            scoped = (prof.get("topic_scoped_targets") or {}).get(str(target_norm))
+            if scoped is not None:
+                allowed = sorted({int(x) for x in scoped})
+                mt = _topic_of(msg)
+                if mt is None or int(mt) not in allowed:
+                    raise ValueError(
+                        f"профиль {prof['name']}: сообщение {message_id} вне "
+                        f"разрешённых топиков {allowed} — отказ")
         doc = getattr(msg, "document", None)
         photo = getattr(msg, "photo", None)
         if doc is None and photo is None:
@@ -962,12 +1031,27 @@ class Broker:
             if fname:
                 doc_ext = os.path.splitext(str(fname))[1].lower()
                 break
-        if not (mime.startswith("image/")
-                or mime == "application/pdf"
-                or doc_ext in PROJECT_DOC_EXT):
+        # 22.12: расширение mime-белого списка — только для профиля с
+        # download_extra_mime и только для scoped-цели (hr: портал/шина → mp4).
+        # video/* и audio/* пропускаются ТОЛЬКО через extra_mime (иначе файл
+        # video/mp4 с именем .png проходил по doc_ext — дыра белого списка).
+        extra_mime = tuple(prof.get("download_extra_mime") or ())
+        extra_ok = bool(extra_mime) and (
+            not prof.get("targeted")
+            or str(target_norm) in (prof.get("topic_scoped_targets") or {}))
+        if mime.startswith("video/") or mime.startswith("audio/"):
+            mime_allowed = extra_ok and mime in extra_mime
+        else:
+            mime_allowed = (mime.startswith("image/")
+                            or mime == "application/pdf"
+                            or doc_ext in PROJECT_DOC_EXT
+                            or (extra_ok and mime in extra_mime))
+        if not mime_allowed:
             raise ValueError(
                 f"тип {mime or 'unknown'} вне белого списка "
-                "(image/*, application/pdf, pdf/docx/xlsx/csv/md/txt/png/jpg/zip/epub) — отказ")
+                "(image/*, application/pdf, pdf/docx/xlsx/csv/md/txt/png/jpg/zip/epub"
+                + (f", {prof['name']}:{list(extra_mime)}" if extra_ok else "")
+                + ") — отказ")
         if known_size and known_size > DOWNLOAD_MAX_BYTES:
             raise ValueError(
                 f"файл {known_size} байт больше лимита "

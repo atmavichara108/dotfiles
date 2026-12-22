@@ -101,7 +101,10 @@ async def main():
         with open(last_file) as f:
             since = int((f.read().strip() or "0"))
 
-    env = tg_profile.load_env(ENV_FILE)
+    try:
+        env = tg_profile.load_env(ENV_FILE)
+    except OSError:  # профиль без env (hr/eva): через брокера работает, env — только для fallback
+        env = {}
     api_id = env.get("TG_API_ID", "")
     api_hash = env.get("TG_API_HASH", "")
     # group_key может отсутствовать: профиль с фиксированным чатом
