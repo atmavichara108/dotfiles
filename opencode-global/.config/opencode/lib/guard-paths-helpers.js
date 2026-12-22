@@ -37,7 +37,7 @@ const SECRET_PATH_RES = [
   /(^|\/)\.local\/share\/opencode\/opencode\.db$/, // credentials в базе
   /(^|\/)opencode\/service\.json$/, // пароль сервиса
   /(^|\/)[^/]*-tg\/tg\.env$/, // telegram-профили
-  /(^|\/)\.env(\.(?!example|sample|template|dist|md)[^/]*)?$/, // .env, но не .env.example
+  /(^|\/)[^/]*\.env(\.(?!example|sample|template|dist|md)[^/]*)?$/, // любой *.env (b2b.env, vakhta.env, .env); не .env.example
   /(^|\/)credentials\.json$/, // клиентские секреты
   /(^|\/)[^/]+\.pem$/, // приватные ключи
   /(^|\/)id_(rsa|ed25519|ecdsa|dsa)(\.|$)/, // ssh-ключи
