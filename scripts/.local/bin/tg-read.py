@@ -108,15 +108,16 @@ async def main():
     # (chat_scope) объявляет его в group_default — ID не секрет.
     group = env.get(_PROFILE["group_key"], "") or _PROFILE.get("group_default", "")
     proxy = tg_profile.parse_proxy(env.get("TG_PROXY", ""))
-    if not api_id or not api_hash or not group:
-        sys.exit(f"tg-read: заполни TG_API_ID/TG_API_HASH/{_PROFILE['group_key']} в " + ENV_FILE)
+    # Валидация env перенесена в fallback-ветку: пока брокер жив, env не нужен
+    # вообще (дефект 14.12 — tg-read отказывал профилям без секретов в env,
+    # хотя читал успешно через брокера; у профилей eva/hr тот же класс).
 
     # Брокер — единственный владелец ключа. Пока он поднят, читаем ТОЛЬКО через
     # него: прямой коннект к сессии запрещён (второй потребитель ключа = смерть
     # входа, AuthKeyDuplicated).
     try:
         import tg_broker_client
-        broker_up = tg_broker_client.available()
+        broker_up = tg_broker_client.available(wait_sec=10)
     except Exception:  # noqa: BLE001
         tg_broker_client = None
         broker_up = False
@@ -157,6 +158,15 @@ async def main():
                          f"(since={since or 0}, через брокер)\n")
         return
 
+    sys.stderr.write("tg-read: брокер недоступен (ждём 10 с — вероятно рестарт) — "
+                     "осознанный fallback на прямой Telethon; ключ будет занят, "
+                     "если брокер поднялся позже\n")
+    # Здесь env обязателен: прямой коннект — это ключ и адрес чата. Профили без
+    # секретов в env при живом брокере работают; этот отказ только для обхода.
+    if not api_id or not api_hash or not group:
+        sys.exit(f"tg-read: fallback отключён — нет TG_API_ID/TG_API_HASH/"
+                 f"{_PROFILE['group_key']} в " + ENV_FILE + "; почини брокер "
+                 "(systemctl --user restart tg-broker) и читай через него")
     if not os.path.exists(SESSION) or os.path.getsize(SESSION) == 0:
         sys.exit("tg-bridge: нет действующей сессии " + SESSION + " — "
                  "сначала вход: tg-login.py (профиль " + _PROFILE["name"]

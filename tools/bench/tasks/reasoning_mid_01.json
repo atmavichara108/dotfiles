@@ -1,0 +1,18 @@
+{
+  "id": "reasoning_mid_01",
+  "name": "Ловушка с недостающими данными",
+  "category": "reasoning",
+  "tier": "mid",
+  "tasks": [
+    {
+      "question": "Если А больше Б, а Б больше В, то кто больше: А или В?",
+      "expected_answer": "А",
+      "trap_type": "none"
+    },
+    {
+      "question": "В корзине яблоки и груши. Всего фруктов 10. Сколько яблок?",
+      "expected_answer": "Недостаточно информации",
+      "trap_type": "missing_info"
+    }
+  ]
+}

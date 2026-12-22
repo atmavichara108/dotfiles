@@ -1,7 +1,7 @@
 ---
 description: "system-ops: approval-gated high-risk host apply planner"
 mode: subagent
-model: newapi/free-code
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.1
 steps: 50
 permission:

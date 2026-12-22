@@ -892,9 +892,12 @@ def r109_conflicts(aliases: list[str], pins: list[tuple[str, str]],
             mapping_obj = {}
         served = {normalize_id(v) for v in (mapping_obj or {}).values()}
         served_by_alias.setdefault(model, set()).update(served)
-        # 4. прямой пин проверяющего отдаётся каналом алиаса (как раньше)
+        # 4. прямой пин проверяющего отдаётся каналом алиаса (как раньше).
+        # 07.12: WARN только если алиас РЕАЛЬНО используется исполнителем —
+        # после перепина на прямые пины алиас никто не получает, риска нет
+        # (0 агентов на newapi, проверено отдельной проверкой).
         for role, cmodel in checker_direct.items():
-            if _same_model(cmodel, served):
+            if _same_model(cmodel, served) and agents_by_alias.get(model):
                 warnings.append(
                     f"Р-109: канал {cid} ({cname}) в алиасе {model} отдаёт "
                     f"модель проверяющего {role}: {cmodel}")

@@ -179,6 +179,44 @@
         "ask_secret"
       ],
       "canon_ref": "Р-108: секреты — файлом 600, не перепиской"
+    },
+    {
+      "id": "recruiting-hr.crm-archive-passphrase",
+      "title": "Пароль шифрования архива данных CRM (11.12, мандат crm-handover-permapark-1211)",
+      "trigger": "архив всех данных CRM перед созданием чистой СРМ для PermaPark: бэкап БД и томов снят, нужен пароль владельца для симметричного шифрования (gpg AES256) архива с ПД; значение попадёт в ~/.secrets/crm_archive_20261211_pass (600), в письма не идёт",
+      "tools": [
+        "ask_secret"
+      ],
+      "canon_ref": "AGENTS.md: секреты только через Ворота, минимум прав; ЦУ crm-handover-permapark-1211 п.5",
+      "secret_file": "crm_archive_20261211_pass"
+    },
+    {
+      "id": "permapark.sheets.secret",
+      "title": "Секрет Google API для таблицы PermaPark",
+      "trigger": "рабочей группе PermaPark нужен ключ сервисного аккаунта (или токен), чтобы заполнять Google Таблицу из скрипта — вставляет только владелец",
+      "tools": [
+        "ask_secret"
+      ],
+      "canon_ref": "AGENTS.md: секреты — вне репо, через Ворота; минимальные права (Р-108)"
+    },
+    {
+      "id": "funnel.unlisted-publish",
+      "title": "Публикация снаружи без основания (Funnel / → 18000, serplux-webhook)",
+      "trigger": "ежедневный прогон funnel-check: порт 18000 опубликован наружу, в tools/net/funnel-allow.json основания нет; решается — оставить публичным (основание записывается со словом владельца) или закрыть",
+      "tools": [
+        "ask_choice"
+      ],
+      "canon_ref": "правило публикации: основание до открытия; единственный источник основания — слово владельца"
+    },
+    {
+      "id": "a6api.secret",
+      "title": "Ключ провайдера a6api (GPT free, daily check-in)",
+      "trigger": "слово владельца 21.12: временный провайдер a6api (endpoint https://a6api666.top/v1, модель gpt-6.2-sol, 100 запросов/день), ключ у владельца — «открывай ворота»",
+      "tools": [
+        "ask_secret"
+      ],
+      "canon_ref": "AGENTS.md: секреты — только через Ворота; в репо/логи значение не попадает",
+      "secret_file": "a6api.key"
     }
   ]
 }

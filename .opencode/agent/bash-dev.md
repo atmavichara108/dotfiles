@@ -1,7 +1,7 @@
 ---
 description: Bash-специалист. Пишет/правит shell-скрипты, автоматизации, хуки, cron-задачи, systemd-юниты.
 mode: subagent
-model: newapi/free-code
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.1
 steps: 40
 permission:

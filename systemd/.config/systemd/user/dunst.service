@@ -2,6 +2,12 @@
 Description=dunst — демон уведомлений Корабля (канал доставки всех сторожей)
 Documentation=man:dunst(1)
 After=dbus.target
+# StartLimit* systemd читает ТОЛЬКО из [Unit]: в [Service] молча игнорируется
+# (класс дефекта 15.12: tg-broker, portal, dunst — одинаково). Без этого пять
+# быстрых падений отправляют юнит в failed, и канал уведомлений всех сторожей
+# остается мёртвым — инцидент 10.12 ровно про это.
+StartLimitIntervalSec=0
+StartLimitBurst=5
 
 [Service]
 Type=simple

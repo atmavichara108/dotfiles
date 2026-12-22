@@ -1,7 +1,7 @@
 ---
 description: "Master-FreeLa — primary фриланс-линии Корабля: публикация лотов, сторож откликов, экономика линии (ведомство: Бизнес-школа)"
 mode: primary
-model: newapi/free-general
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.2
 steps: 60
 permission:

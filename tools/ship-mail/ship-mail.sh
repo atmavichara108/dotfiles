@@ -420,6 +420,34 @@ cmd_show() {
   fi
 }
 
+# Первая содержательная строка письма (после YAML-шапки), обрезана до 80.
+# Нужна ack-у: снятие обязано оставлять свидетельство о том, ЧТО снято.
+# Условия ЦУ 12.12: (1) секретоподобное не печатается — вместо него «—»;
+# (2) формат «ACK <n>: <строка>» — парсить ACK <n> как префикс, не равенство.
+first_meaningful_line() {
+  local line
+  line="$(awk '
+    BEGIN { infm = 0 }
+    /^---[[:space:]]*$/ { infm = !infm; next }
+    {
+      if (infm || !NF) next
+      low = tolower($0)
+      if (low ~ /^(test|probe|control):[ \t]*(true|false)[ \t]*$/) next
+      if (low ~ /^type:[ \t]*letter[ \t]*$/) next
+      if (low ~ /^(from|to):[ \t]*ses_[a-z0-9]+/) next
+      if (low ~ /^ts:[ \t]*"?[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/) next
+      if (low ~ /^id:[ \t]*"?[0-9a-f]+/) next
+      if (low ~ /^(ref|title):[ \t]*"/) next
+      sub(/^[[:space:]]+/, ""); print substr($0, 1, 80); exit
+    }
+  ' "$1" 2>/dev/null)"
+  if printf '%s' "$line" | rg -qi '(^|[^a-z0-9])sk-[a-z0-9]|akia[0-9a-z]{12,}|ghp_[a-z0-9]{20,}|[a-z0-9_]*_key=|eyj[a-z0-9_-]{10,}\.'; then
+    echo "—"
+  else
+    printf '%s\n' "$line"
+  fi
+}
+
 cmd_ack() {
   local sid="$1" what="$2" dir f moved=0 ids=""
   sid_sane "$sid" || fail "'$sid' is not a session id" 1
@@ -442,7 +470,19 @@ cmd_ack() {
   if printf '{"ts":"%s","sid":"%s","moved":%d,"letters":"%s"}\n' \
     "$stamp" "$sid" "$moved" "${ids# }" \
     >> "$HOME/.local/state/ship-mail/acks.jsonl" 2>/dev/null; then
-    echo "ACK $moved"
+    # Свидетельство снятия — не «1», а первая содержательная строка письма
+    # (со-ревью УАС 12.12: массовое действие стирает свидетельство о каждом
+    # объекте; «ACK 1» не доказывает, что было прочитано).
+    if [[ "$moved" -eq 1 ]]; then
+      local snip; snip="$(first_meaningful_line "$dir/read/${ids# }")"
+      echo "ACK 1: ${snip:-—}"
+    else
+      echo "ACK $moved"
+      local name
+      for name in $ids; do
+        echo "  $name: $(first_meaningful_line "$dir/read/$name" || true)"
+      done
+    fi
   else
     # Письмо снято, но след в журнале не записался. Код 5 (мандат ЦУ 10.12):
     # скрипт читает код, а не текст, — «успех без evidence» недопустим.

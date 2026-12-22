@@ -1,6 +1,6 @@
 # Каталог скиллов Корабля
 
-Синтез: 2026-12-17T12:21. Источник: `docs/skills/catalog.json` (генерируется `tools/skills/catalog.py`, руками не править).
+Синтез: 2026-12-19T20:23. Источник: `docs/skills/catalog.json` (генерируется `tools/skills/catalog.py`, руками не править).
 
 > **Держатель каталога:** Spellmaster (кафедра заклинаний).
 > **Инфраструктура:** ИЦ — генерация, проверка видимости (`ship-check`), исполнение правок.
@@ -48,11 +48,11 @@
 
 | прибор | путь | роль | sha256/12 |
 |---|---|---|---|
-| `ship-check` | `~/dotfiles/tools/goal/ship-check.py` | гейт механики (40 проверок) | `8f1f182239d6` |
+| `ship-check` | `~/dotfiles/tools/goal/ship-check.py` | гейт механики (41 проверка: regime verify) | `cd00a39f449f` |
 | `run-daily` | `~/dotfiles/tools/toolbelt/run-daily.py` | единый прогон приборов кафедры | `132be7125512` |
 | `canon-cite-check` | `~/dotfiles/tools/skills/canon-cite-check.py` | ссылки канона по слоям | `1e262f1554d4` |
 | `crm-canon-verify` | `~/dotfiles/tools/skills/crm-canon-verify.py` | пять гейтов + selftest | `cca5888897cf` |
-| `catalog` | `~/dotfiles/tools/skills/catalog.py` | генератор каталога скиллов | `c91d041712ac` |
+| `catalog` | `~/dotfiles/tools/skills/catalog.py` | генератор каталога скиллов | `86872ae12a8e` |
 | `pilot-cut` | `~/dotfiles/tools/skills/pilot-cut.py` | срез телеметрии скиллов | `101bfaaab413` |
 | `l9-summary` | `~/dotfiles/tools/lab/l9-summary.py` | сводка журнала лаборатории | `1a0bda7c5fef` |
 | `s9-freeze` | `~/dotfiles/tools/skills/s9-freeze.py` | заморозка номеров протокола | `913ad7a33338` |

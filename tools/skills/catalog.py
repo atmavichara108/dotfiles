@@ -83,7 +83,7 @@ def symlinked_copies():
 
 
 INSTRUMENTS = [
-    ("ship-check", "tools/goal/ship-check.py", "гейт механики (40 проверок)"),
+    ("ship-check", "tools/goal/ship-check.py", "гейт механики (41 проверка: regime verify)"),
     ("run-daily", "tools/toolbelt/run-daily.py", "единый прогон приборов кафедры"),
     ("canon-cite-check", "tools/skills/canon-cite-check.py", "ссылки канона по слоям"),
     ("crm-canon-verify", "tools/skills/crm-canon-verify.py", "пять гейтов + selftest"),

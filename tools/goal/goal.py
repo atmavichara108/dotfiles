@@ -294,9 +294,13 @@ def save(g, session_id=None):
     _atomic_write(p, g)
 
 
-# --- Реестр режимов/заморозок (канон «Доведение границ», слово владельца 17.12) ---
-# Общий реестр ВСЕХ линий, а не сайдкар одной сессии: иначе снятие можно
-# «записать у себя» и молчание станет дефектом, которого никто не увидит.
+ITEM_STATUSES = ("todo", "doing", "done", "blocked")
+# Классы моделей — решение Ротатора 08.12 (спека rotator-v2 §16). Цикл передаёт
+# требование, модель выбирает Ротатор; сам цикл модель не подбирает.
+TIERS = ("code", "build", "reason", "fast", "vision", "general")
+ITEM_MARKS = {"todo": "[ ]", "doing": "[>]", "done": "[x]", "blocked": "[!]"}
+
+
 REGIME_FILE = os.path.join(STATE_DIR, "regimes.json")
 
 
@@ -332,7 +336,7 @@ def cmd_regime_add(a):
             "declared": _now_s(),
             "source": a.source.strip(),
             "freeze_boundaries": (a.boundaries or "").strip(),
-            "notified": [x.strip() for x in (a.notified or "").split(",") if x.strip()],
+            "notified": [x.strip() for x in (a.notify or "").split(",") if x.strip()],
             "lifted": None,
             "lift_source": "",
         }
@@ -360,7 +364,7 @@ def cmd_regime_lift(a):
         r["lift_source"] = a.source.strip()
         r["lift_notified"] = notified
         _atomic_write(REGIME_FILE, d)
-    print(f"REGIME {a.id}: снят,ource {a.source.strip()}, уведомлены: {', '.join(notified)}")
+    print(f"REGIME {a.id}: снят, источник {a.source.strip()}, уведомлены: {', '.join(notified)}")
     return
 
 
@@ -400,31 +404,6 @@ def cmd_regime_verify(a):
         sys.exit(2)
     print(f"REGIME-VERIFY OK: {len(d['regimes'])} записей, целостность соблюдена")
     return
-
-
-def build_regime_subparser(sub):
-    rg = sub.add_parser("regime", help="Реестр режимов/заморозок (канон «Доведение границ»)")
-    rsub = rg.add_subparsers(dest="regime_cmd", required=True)
-
-    ra = rsub.add_parser("add", help="Ввести режим: <id> --source ... --notified sid,sid")
-    ra.add_argument("id")
-    ra.add_argument("--source", required=True)
-    ra.add_argument("--boundaries", default="", help="Границы/заморозка — строкой")
-    ra.add_argument("--notified", default="", help="Затронутые линии через запятую")
-    ra.set_defaults(func=cmd_regime_add)
-
-    rl = rsub.add_parser("lift", help="Снять режим: <id> --source ... --notified ...")
-    rl.add_argument("id")
-    rl.add_argument("--source", required=True)
-    rl.add_argument("--notified", required=True, help="Затронутые линии через запятую")
-    rl.set_defaults(func=cmd_regime_lift)
-
-    rli = rsub.add_parser("list", help="Список режимов")
-    rli.set_defaults(func=cmd_regime_list)
-
-    rv = rsub.add_parser("verify", help="Проверить целостность реестра")
-    rv.add_argument("--id", default="", help="Проверить один режим")
-    rv.set_defaults(func=cmd_regime_verify)
 
 
 ITEM_STATUSES = ("todo", "doing", "done", "blocked")
@@ -1160,7 +1139,23 @@ def main():
     mrk.add_argument("--session", default=os.environ.get("OPENCODE_SESSION_ID", ""))
     mrk.set_defaults(func=cmd_marker)
 
-    build_regime_subparser(sub)
+    rg = sub.add_parser("regime", help="Реестр режимов/заморозок (канон «доведение границ», слово владельца 17.12)")
+    rgsub = rg.add_subparsers(dest="regime_cmd", required=True)
+    rga = rgsub.add_parser("add", help="Ввести режим/заморозку (общий реестр)")
+    rga.add_argument("id")
+    rga.add_argument("--source", required=True)
+    rga.add_argument("--boundaries", default="")
+    rga.add_argument("--notify", default="", help="затронутые линии (sid,sid,…)")
+    rga.set_defaults(func=cmd_regime_add)
+    rgl = rgsub.add_parser("lift", help="Снять режим; без --notified отказ (rc≠0)")
+    rgl.add_argument("id")
+    rgl.add_argument("--source", default="")
+    rgl.add_argument("--notified", default="")
+    rgl.set_defaults(func=cmd_regime_lift)
+    rgls = rgsub.add_parser("list", help="Активные и история")
+    rgls.set_defaults(func=cmd_regime_list)
+    rgv = rgsub.add_parser("verify", help="Целостность реестра")
+    rgv.set_defaults(func=cmd_regime_verify)
 
     a = ap.parse_args()
     a.func(a)

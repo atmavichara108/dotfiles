@@ -1,7 +1,7 @@
 ---
 description: "read-research: исследование repo/system artifacts по sourced evidence, строго read-only"
 mode: subagent
-model: newapi/free-general
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.1
 steps: 30
 permission:

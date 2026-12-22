@@ -1,0 +1,19 @@
+{
+  "id": "vision_base_02",
+  "name": "Таблица с числами",
+  "category": "vision",
+  "tier": "base",
+  "image_path": "tools/bench/assets/vision_table.png",
+  "questions": [
+    {
+      "question": "Сколько штук яблок в таблице?",
+      "expected_answer": "3"
+    },
+    {
+      "question": "Сколько всего штук в таблице (яблоки и груши)?",
+      "expected_answer": "7"
+    }
+  ],
+  "expected_objects": 0,
+  "expected_facts": []
+}

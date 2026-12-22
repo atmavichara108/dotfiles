@@ -13,6 +13,9 @@ systemctl --user import-environment XDG_CURRENT_DESKTOP
 # --- Монитор (синхронно, после startup_once → Qtile уже инициализировал screens) ---
 ~/.local/bin/monitor-setup
 
+# --- Прокси Happ — автостарт при входе (слово владельца 19.12) ---
+happ &
+
 # --- Композитор ---
 picom --daemon
 
@@ -20,7 +23,9 @@ picom --daemon
 sleep 1 && wal-set &
 
 # --- Уведомления (ДО flameshot) ---
-dunst &
+# dunst поднимает systemd-юнит dunst.service (enabled) — здесь второй экземпляр
+# не нужен: он не получает org.freedesktop.Notifications и уходит в бесконечный
+# рестарт (дефект 19.12, юнит падал каждые 3с).
 
 # --- Трей-апплеты ---
 nm-applet &

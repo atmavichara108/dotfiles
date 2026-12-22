@@ -1,0 +1,21 @@
+{
+  "id": "build_mid_01",
+  "name": "Исправить баг: среднее арифметическое",
+  "category": "build",
+  "tier": "mid",
+  "task_files": [
+    {
+      "name": "stats.py",
+      "content": "def mean(values):\n    \"\"\"Среднее арифметическое списка чисел.\"\"\"\n    total = 0\n    for v in values:\n        total += v\n    return total / (len(values) - 1)  # баг: смещение на единицу\n"
+    }
+  ],
+  "function_spec": "В stats.py функция mean(values) должна возвращать среднее арифметическое. Сейчас она делит на len-1 и падает на пустом списке. Исправь: корректное среднее для непустого списка и ValueError с текстом 'empty' для пустого. Верни исправленный файл целиком.",
+  "hidden_tests": [
+    {
+      "name": "mean_spec",
+      "code": "import pytest\nfrom stats import mean\n\ndef test_mean_values():\n    assert mean([2, 4, 6]) == 4\n    assert mean([10]) == 10\n    assert abs(mean([1, 2]) - 1.5) < 1e-9\n\ndef test_mean_empty():\n    with pytest.raises(ValueError) as e:\n        mean([])\n    assert 'empty' in str(e.value).lower()\n"
+    }
+  ],
+  "bug_description": "деление на len-1; нет обработки пустого списка",
+  "build_files": []
+}

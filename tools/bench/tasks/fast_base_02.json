@@ -1,0 +1,9 @@
+{
+  "id": "fast_base_02",
+  "name": "Быстрый расчёт площади",
+  "category": "fast",
+  "tier": "base",
+  "question": "Какова площадь прямоугольника со сторонами 5 и 8?",
+  "expected_answer": "40",
+  "max_latency_ms": 5000
+}

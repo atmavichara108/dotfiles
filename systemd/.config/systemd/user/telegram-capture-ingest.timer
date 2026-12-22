@@ -1,0 +1,11 @@
+[Unit]
+Description=telegram-capture: ингест каждые 10 минут
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

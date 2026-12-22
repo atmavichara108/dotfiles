@@ -30,19 +30,22 @@ import time
 import tempfile
 
 HOME = os.path.expanduser("~")
-GOAL = os.path.join(HOME, "dotfiles/tools/goal/goal.py")
+# Корень dotfiles для проверок; daily гоняет по чистой копии origin/main
+# (worktree) через SHIP_CHECK_DOTFILES — рабочее дерево не источник истины.
+DOT = os.environ.get("SHIP_CHECK_DOTFILES") or os.path.join(HOME, "dotfiles")
+GOAL = os.path.join(DOT, "tools/goal/goal.py")
 GLOBAL_CMD = os.path.join(HOME, ".config/opencode/command/loop.md")
 GLOBAL_AGENTS = os.path.join(HOME, ".config/opencode/AGENTS.md")
 SKILL_LAYERS = [
     ("global", os.path.join(HOME, ".config/opencode/skills")),
-    ("dotfiles", os.path.join(HOME, "dotfiles/.opencode/skills")),
+    ("dotfiles", os.path.join(DOT, ".opencode/skills")),
 ]
 # Решение ЦУ (cu-lab-four-vars-1209-answer): описания скиллов должны различаться
 # в начале; длинный общий префикс = неразличимость на входе.
 DESC_PREFIX_MAX = 20
 # База разрешения путей для скиллов (урок EX-06): без объявленной базы проверка
 # ссылок даёт ложные FAIL — 11 из 11.
-REPO = os.path.join(HOME, "dotfiles")
+REPO = DOT
 VAULT = os.path.join(HOME, "Projects/OpenCode-Vault")
 SSA = os.path.join(HOME, "Projects/SSA/control")
 EKSTASIS = os.path.join(HOME, "Projects/Ekstasis")
@@ -66,7 +69,7 @@ GOALS_DIR = os.path.join(HOME, ".local/state/opencode/goals")
 # Агрегат Р-039 живёт рядом с каталогом целей, а не внутри него: без него
 # проверка давала бы ложную гарантию «покрыты все цели» (УАС, 08.12).
 GOALS_AGGREGATE = os.path.join(HOME, ".local/state/opencode/goal.json")
-DOTFILES_CMD = os.path.join(HOME, "dotfiles/.opencode/command/loop.md")
+DOTFILES_CMD = os.path.join(DOT, ".opencode/command/loop.md")
 PROJECTS = os.path.join(HOME, "Projects")
 MARKERS = ("LOOP-DONE", "LOOP-BLOCKED", "LOOP-BUDGET", "LOOP-NO-GOAL")
 
@@ -319,7 +322,7 @@ def check_layers():
     # шапки памяти не отстают от тела (ЦУ 09.12). Логика ОДНА: инструмент
     # tools/memory/header-check.py — тот же, что стоит в pre-commit волта.
     # Своей копии правил в проверке нет, иначе приборы разъедутся.
-    hc = os.path.join(HOME, "dotfiles/tools/memory/header-check.py")
+    hc = os.path.join(DOT, "tools/memory/header-check.py")
     mem_dir = os.path.join(VAULT, "04-Memory")
     if os.path.isfile(hc) and os.path.isdir(mem_dir):
         p = subprocess.run([sys.executable, hc, "--dir", mem_dir],
@@ -414,6 +417,9 @@ def check_layers():
     # Инструмент с selftest внутри — его rc и есть факт прогона.
     crm_canon_verify_pass()
 
+    # 41-я: реестр режимов целостен (goal.py regime verify, канон 17.12).
+    regime_verify_pass()
+
 
 def canon_cite_check_pass():
     """39-я строка: ссылки канона разрешаются — проектный прибор, не слово.
@@ -422,7 +428,7 @@ def canon_cite_check_pass():
     исполняемый путь, реестры — из волта. Не совпали rc/ключевая строка — FAIL
     с выводом инструмента, не тишина.
     """
-    tool = os.path.join(HOME, "dotfiles/tools/skills/canon-cite-check.py")
+    tool = os.path.join(DOT, "tools/skills/canon-cite-check.py")
     if not os.path.isfile(tool):
         add(False, "canon-cite-check запускается (39-я)", "нет инструмента: " + tool)
         return
@@ -448,12 +454,12 @@ def crm_canon_verify_pass():
 
     Паспорт — sha прибора; вердикт — его rc и строка ИТОГ (не слово агента).
     """
-    tool = os.path.join(HOME, "dotfiles/tools/skills/crm-canon-verify.py")
+    tool = os.path.join(DOT, "tools/skills/crm-canon-verify.py")
     if not os.path.isfile(tool):
         add(False, "crm-canon-verify PASS (40-я)", "нет инструмента: " + tool)
         return
     try:
-        p = subprocess.run([sys.executable, tool], cwd=os.path.join(HOME, "dotfiles"),
+        p = subprocess.run([sys.executable, tool], cwd=DOT,
                            capture_output=True, text=True, timeout=300)
     except Exception as exc:  # noqa: BLE001
         add(False, "crm-canon-verify PASS (40-я)", f"ошибка запуска: {exc}")
@@ -463,6 +469,30 @@ def crm_canon_verify_pass():
     add(ok, "crm-canon-verify PASS (40-я)",
         f"rc={p.returncode}, {_sha12(tool)}" if ok
         else f"rc={p.returncode}: " + " | ".join(out.strip().splitlines()[-2:]))
+
+
+def regime_verify_pass():
+    """41-я строка: реестр режимов/заморозок целостен — goal.py regime verify.
+
+    Канон «доведение границ» (слово владельца 17.12): снятие без уведомлённых
+    линий не принимается. Пустой/отсутствующий реестр — штатно (0 записей).
+    """
+    tool = os.path.join(DOT, "tools/goal/goal.py")
+    if not os.path.isfile(tool):
+        add(False, "regime verify (41-я)", "нет инструмента: " + tool)
+        return
+    try:
+        p = subprocess.run([sys.executable, tool, "regime", "verify"],
+                           capture_output=True, text=True, timeout=60)
+    except Exception as exc:  # noqa: BLE001
+        add(False, "regime verify (41-я)", f"ошибка запуска: {exc}")
+        return
+    out = (p.stdout or "") + (p.stderr or "")
+    ok = p.returncode == 0 and "REGIME-VERIFY OK" in out
+    detail = f"rc={p.returncode}: " + " | ".join(out.strip().splitlines()[-2:])
+    if not ok and "invalid choice" in out:
+        detail += " — goal.py старой версии/из грязного дерева: проверь базу (origin/main)"
+    add(ok, "regime verify (41-я)", f"rc={p.returncode}, {_sha12(tool)}" if ok else detail)
 
 
 def _sha12(path):
@@ -726,7 +756,7 @@ def pilotcut_check_bites():
     Путь журнала подставляется через PILOT_CUT_TELEMETRY — без правки живого
     журнала и без подмены кода прибора.
     """
-    pc = os.path.join(HOME, "dotfiles/tools/skills/pilot-cut.py")
+    pc = os.path.join(DOT, "tools/skills/pilot-cut.py")
     if not os.path.isfile(pc):
         add(False, "прибор среза кусается (негативный прогон)",
             "нет instruments: tools/skills/pilot-cut.py")
@@ -805,7 +835,7 @@ def merge_markers_in_main():
     заметил. Строка-упоминание («маркеры `<<<<<<<`») не считается — только
     маркер в позиции 0.
     """
-    repo = os.path.join(HOME, "dotfiles")
+    repo = DOT
     try:
         names = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only",
                                 "origin/main"], capture_output=True, text=True)
@@ -831,7 +861,7 @@ def merge_markers_in_main():
 
 def exec_mode_violations():
     """Скрипты origin/main с шебангом, но БЕЗ бита исполнения."""
-    repo = os.path.join(HOME, "dotfiles")
+    repo = DOT
     try:
         names = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only",
                                 "origin/main"], capture_output=True, text=True)
@@ -881,7 +911,7 @@ def main():
         inputs = {
             "AGENTS.md": os.path.join(HOME, ".config/opencode/AGENTS.md"),
             "loop.md(global)": os.path.join(HOME, ".config/opencode/command/loop.md"),
-            "loop.md(dotfiles)": os.path.join(HOME, "dotfiles/.opencode/command/loop.md"),
+            "loop.md(dotfiles)": os.path.join(DOT, ".opencode/command/loop.md"),
             "goal.py": GOAL,
         }
         ih = []

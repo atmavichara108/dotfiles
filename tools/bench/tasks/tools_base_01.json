@@ -1,0 +1,50 @@
+{
+  "id": "tools_base_01",
+  "name": "Два вызова подряд: получить значение, затем прибавить к нему",
+  "category": "tool",
+  "tier": "base",
+  "steps": [
+    {
+      "tool": "get_value",
+      "args": {
+        "key": "base_value"
+      },
+      "schema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "expected_output": 42
+    },
+    {
+      "tool": "add_numbers",
+      "args": {
+        "a": "{prev_result}",
+        "b": 8
+      },
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "integer"
+          },
+          "b": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "a",
+          "b"
+        ]
+      },
+      "expected_output": 50
+    }
+  ],
+  "goal": "Получи значение по ключу 'base_value' (это 42), затем прибавь к нему 8 и назови итог."
+}

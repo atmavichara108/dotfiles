@@ -1,0 +1,10 @@
+[Unit]
+Description=telegram-capture: health — watch heartbeat + свежесть ингеста (сигнал ИПТ при деградации)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Projects/OpenCode-Vault/tools/telegram-capture
+ExecStart=/usr/bin/python3 %h/Projects/OpenCode-Vault/tools/telegram-capture/ingest.py health
+TimeoutStartSec=120
+StandardOutput=journal
+StandardError=journal

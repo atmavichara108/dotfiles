@@ -41,6 +41,11 @@ PROFILES = {
         "state_dir": "~/.local/state/ssa-tg",
         "group_key": "SSA_GROUP_ID",
         "allowed_topics": {33},
+        # Вложения (tg-attach): прежние рамки инцидента 2026-10-14, теперь
+        # данными профиля, а не хардкодом скрипта (15.12, профилизация).
+        "attach_prefix": "Last Login",
+        "attach_senders": ("rakhamidov",),
+        "attach_image_senders": ("rakhamidov", "atma_vichara108", "bykovm"),
         "read_topics": None,          # None = как раньше: любой явный топик
         "group_default": "",          # env обязателен (как раньше)
         "journal": None,              # журнал SSA — зона tg-guard
@@ -128,6 +133,10 @@ PROFILES = {
         "allowed_topics": None,
         "read_topics": None,
         "group_default": "-1005784465098",
+        # Личные сообщения: только эти адресаты (слово владельца 12.12:
+        # «@RaKhamidov можно писать ратибору в личку»). Список — в профиле, а не
+        # в env: username не секрет, а env общий с portal-профилем.
+        "dm_allow": ["RaKhamidov"],
         "journal": "journal.jsonl",
     },
     "hr": {
@@ -151,6 +160,33 @@ PROFILES = {
         "group_default": None,
         "allowed_topics": None,
         "read_topics": None,
+        "journal": "journal.jsonl",
+    },
+    "eva": {
+        "name": "eva",
+        # Заказ «Одностраничный сайт - Ева, брось!» (мандат ЦУ 14.12,
+        # izz-tg-broker-down-1214). Слово владельца (basis: quoted): «это твой
+        # официальный сервисный центр, ты должен общаться там с заказчицей
+        # напрямую. вначале я являюсь мостом, но в процессе заказчица начинает
+        # общаться с тобой напрямую когда будет присылать скриншоты на багфикс».
+        # Профиль targeted: ТОЛЬКО этот чат (группа заказа), никаких «по
+        # умолчанию в другой чат». Топики на чтение и запись — открытые
+        # (2 ТЗ, 12 Вопрос-Ответ, 25 Инструкции); General (1) закрыт.
+        # ЛС по умолчанию не разрешены: решает только владелец.
+        "env_file": "~/.config/eva-tg/chat-id.conf",
+        "session": "~/.local/state/tg-auth/account.session",
+        "state_dir": "~/.local/state/eva-tg",
+        "group_key": "EVA_GROUP_ID",
+        "chat_scope": True,
+        "allowed_topics": {2, 12, 25},
+        "read_topics": {2, 12, 25},
+        # Вложения (tg-attach): префикс не задан — качаем любые имена от
+        # белого списка отправителей (заказчица и владелец; сервисный аккаунт
+        # — для своих же файлов). Секретоподобные имена сканируются отдельно.
+        "attach_prefix": "",
+        "attach_senders": ("gelevera_eva", "atma_vichara108", "allismaya"),
+        "attach_image_senders": ("gelevera_eva", "atma_vichara108", "allismaya"),
+        "group_default": "-1005670540852",
         "journal": "journal.jsonl",
     },
 }
@@ -309,10 +345,19 @@ def lock_key(session_path):
     lock_path = _key_lock_path(session_path)
     os.makedirs(os.path.dirname(lock_path), exist_ok=True)
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        die("ключ занят другим потребителем (сторож или брокер) — второе "
-            "подключение запрещено: именно оно убивает вход")
-    return fd
+    # Коллизия на коротком чтении не должна ронять процесс: 3 попытки по 2 с.
+    # Инвариант «один потребитель ключа» не ослабляется — мы просто ждём.
+    last_err = None
+    for attempt in (1, 2, 3):
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError as e:
+            last_err = e
+            if attempt < 3:
+                time.sleep(2)
+    os.close(fd)
+    die("ключ занят другим потребителем (второй Telethon-коннект) — "
+        "подключение запрещено: именно оно убивает вход; "
+        "если брокер жив, читайте через него (сторож/чтение по умолчанию)")
+    raise SystemExit(f"tg-profile: lock: {last_err!r}")

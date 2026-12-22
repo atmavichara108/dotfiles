@@ -1,7 +1,7 @@
 ---
 description: "Read-only quality, style and domain reviewer for dotfiles"
 mode: subagent
-model: newapi/free-general
+model: amd-radeon/DeepSeek-V4-Flash
 temperature: 0.1
 steps: 30
 permission:

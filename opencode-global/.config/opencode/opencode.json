@@ -47,6 +47,11 @@
           "name": "Deepseek V4.1 Flash"
         }
       }
+    },
+    "vercel": {
+      "options": {
+        "apiKey": "{env:VERCEL_API_KEY}"
+      }
     }
   },
   "providers": {
@@ -96,5 +101,8 @@
         }
       }
     }
-  }
+  },
+  "plugins": [
+    "github:vercel/vercel-plugin"
+  ]
 }

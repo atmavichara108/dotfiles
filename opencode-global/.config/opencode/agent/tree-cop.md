@@ -1,7 +1,7 @@
 ---
 description: Коп чистоты дерева и preflight выкладки. Зовётся на параллельных сессиях и /ship. Preflight — коп; сам switch/merge/push и удаление ветки — только primary.
 mode: subagent
-model: newapi/free-code
+model: opencode-go/deepseek-v4.1-flash
 temperature: 0.1
 steps: 40
 permission:
