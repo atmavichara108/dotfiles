@@ -417,6 +417,9 @@ def check_layers():
     # Инструмент с selftest внутри — его rc и есть факт прогона.
     crm_canon_verify_pass()
 
+    # 42-я: вендоренный book-to-skill здоров (прибор кафедры 19.12).
+    book_to_skill_verify_pass()
+
     # 41-я: реестр режимов целостен (goal.py regime verify, канон 17.12).
     regime_verify_pass()
 
@@ -493,6 +496,27 @@ def regime_verify_pass():
     if not ok and "invalid choice" in out:
         detail += " — goal.py старой версии/из грязного дерева: проверь базу (origin/main)"
     add(ok, "regime verify (41-я)", f"rc={p.returncode}, {_sha12(tool)}" if ok else detail)
+
+
+def book_to_skill_verify_pass():
+    """42-я строка: вендоренный book-to-skill — официальный upstream, офлайн,
+    lockfile, живой прогон экстрактора на фикстуре. Прибор кафедры
+    book-to-skill-verify.py — его rc и есть факт (условие 6 Р-109)."""
+    tool = os.path.join(HOME, "dotfiles/tools/skills/book-to-skill-verify.py")
+    if not os.path.isfile(tool):
+        add(False, "book-to-skill-verify PASS (42-я)", "нет прибора: " + tool)
+        return
+    try:
+        p = subprocess.run([sys.executable, tool], capture_output=True,
+                           text=True, timeout=180)
+    except Exception as exc:  # noqa: BLE001
+        add(False, "book-to-skill-verify PASS (42-я)", f"ошибка запуска: {exc}")
+        return
+    out = (p.stdout or "") + (p.stderr or "")
+    ok = p.returncode == 0 and "ИТОГ: PASS" in out
+    add(ok, "book-to-skill-verify PASS (42-я)",
+        f"rc={p.returncode}, {_sha12(tool)}" if ok
+        else f"rc={p.returncode}: " + " | ".join(out.strip().splitlines()[-2:]))
 
 
 def _sha12(path):
@@ -636,13 +660,27 @@ def skill_path_violations(layers):
                 text = open(f, encoding="utf-8").read()
             except OSError:
                 continue
+            skill_dir = os.path.dirname(f)
+            # HTML-комментарии и код-блоки — informational/исполняемые примеры
+            # (кросс-агентные подсказки и скрипты вендоренных скиллов), ссылками
+            # не являются: «ссылка» — текст вне ```-блоков и комментариев
+            text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+            text = re.sub(r"```.*?```", "", text, flags=re.S)
             for token in set(PATH_FILE_RE.findall(text)):
                 if any(ch in token for ch in "<>{}$*") or token.startswith("http"):
                     continue  # плейсхолдеры/шаблоны/URL — не проверяем
+                # Кросс-агентные подсказки чужих хостов (book-to-skill и другие
+                # вендоренные скиллы) — informational, в нашей базе им бывать
+                # не положено (SECURITY-NOTICE/README upstream).
+                if token.startswith(("HOME/", "OPENCLAW", ".copilot/", ".claude/",
+                                     ".agents/", ".openclaw/")):
+                    continue
                 if "/" not in token and not token.startswith(("~", "/")):
                     continue  # голое имя файла — понятие, не путь
                 cands = [os.path.expanduser(token)] if token.startswith(("~", "/")) else []
                 cands += [os.path.join(b, token) for b in bases]
+                # ссылки внутри самого скилла разрешаются относительно его каталога
+                cands.append(os.path.join(skill_dir, token))
                 found = any(os.path.exists(c) for c in cands)
                 if not found:
                     for b in bases:

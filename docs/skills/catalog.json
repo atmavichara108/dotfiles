@@ -1,6 +1,21 @@
 {
-  "generated": "2026-12-19T20:23",
+  "generated": "2026-12-21T23:30",
   "skills": [
+    {
+      "layer": "global",
+      "name": "book-to-skill",
+      "dir": "book-to-skill",
+      "path": "~/.config/opencode/skills/book-to-skill/SKILL.md",
+      "size": 31649,
+      "size_bytes": 31837,
+      "sha256_12": "29b3984d315e",
+      "description": "\"Converts books and documents into structured agent skills from local files (PDF, EPUB, DOCX, HTML, Markdown, TXT, RTF, MOBI/AZW) or remote MCP book search (`/book-to-skill search <query>`), extractin",
+      "scope": "общий слой: все агенты, любой проект",
+      "last_commit": "—",
+      "status": "не объявлено",
+      "owner": "не объявлено",
+      "assigned": []
+    },
     {
       "layer": "global",
       "name": "crm-canon",
@@ -393,7 +408,7 @@
     }
   ],
   "layers": {
-    "global": 8,
+    "global": 9,
     "dotfiles": 9,
     "vault": 4,
     "ssa": 4,
@@ -441,15 +456,15 @@
         "name": "ship-check",
         "path": "~/dotfiles/tools/goal/ship-check.py",
         "role": "гейт механики (41 проверка: regime verify)",
-        "sha256_12": "cd00a39f449f",
-        "in_base": true,
+        "sha256_12": "ce01470032a0",
+        "in_base": false,
         "generated": null
       },
       {
         "name": "run-daily",
         "path": "~/dotfiles/tools/toolbelt/run-daily.py",
         "role": "единый прогон приборов кафедры",
-        "sha256_12": "132be7125512",
+        "sha256_12": "d7040d83964f",
         "in_base": true,
         "generated": null
       },

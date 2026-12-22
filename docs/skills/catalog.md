@@ -1,13 +1,13 @@
 # Каталог скиллов Корабля
 
-Синтез: 2026-12-19T20:23. Источник: `docs/skills/catalog.json` (генерируется `tools/skills/catalog.py`, руками не править).
+Синтез: 2026-12-21T23:30. Источник: `docs/skills/catalog.json` (генерируется `tools/skills/catalog.py`, руками не править).
 
 > **Держатель каталога:** Spellmaster (кафедра заклинаний).
 > **Инфраструктура:** ИЦ — генерация, проверка видимости (`ship-check`), исполнение правок.
 
 ## Сводка
 
-- **global** — 8: `crm-canon`, `goal-loop`, `tg`, `tsu-comms`, `tsu-coordination`, `tsu-ministry`, `tsu-status`, `tsu-synthesis`
+- **global** — 9: `book-to-skill`, `crm-canon`, `goal-loop`, `tg`, `tsu-comms`, `tsu-coordination`, `tsu-ministry`, `tsu-status`, `tsu-synthesis`
 - **dotfiles** — 9: `code-over-doc`, `goal`, `letters-communication`, `parallel-coordination`, `parallel-sessions`, `spec-driven-dev`, `spec-first`, `tree-hygiene`, `waits-registry`
 - **vault** — 4: `capability-routing`, `capture`, `decision-queue`, `spec-write-routing`
 - **ssa** — 4: `bootstrap-assess`, `cross-status`, `module-registry`, `portfolio-registry`
@@ -17,6 +17,7 @@
 
 | слой | скилл | статус | владелец | описание | sha256/12 | размер | коммит |
 |---|---|---|---|---|---|---|---|
+| global | `book-to-skill` | не объявлено | не объявлено | "Converts books and documents into structured agent skills from local files (PDF | `29b3984d315e` | 31649 | — |
 | global | `crm-canon` | рабочий | кафедра заклинаний (Spellmaster) | Вести СРМ по канону — поведение контура, доступы и рутины, применимые к любому и | `92f6c0589fa7` | 20487 | — |
 | global | `goal-loop` | рабочий | кафедра заклинаний (Spellmaster) | Работа пунктами по цели — обязательный протокол для любой задачи от трёх шагов,  | `0c9d655ed8c1` | 5120 | — |
 | global | `tg` | рабочий | кафедра заклинаний (Spellmaster); база — ЦУ | Telegram-грамотность агентов — только через брокер (файл сессии не трогать), чте | `e4cc3df8da29` | 4048 | — |
@@ -48,8 +49,8 @@
 
 | прибор | путь | роль | sha256/12 |
 |---|---|---|---|
-| `ship-check` | `~/dotfiles/tools/goal/ship-check.py` | гейт механики (41 проверка: regime verify) | `cd00a39f449f` |
-| `run-daily` | `~/dotfiles/tools/toolbelt/run-daily.py` | единый прогон приборов кафедры | `132be7125512` |
+| `ship-check` | `~/dotfiles/tools/goal/ship-check.py` | гейт механики (41 проверка: regime verify) | `ce01470032a0` |
+| `run-daily` | `~/dotfiles/tools/toolbelt/run-daily.py` | единый прогон приборов кафедры | `d7040d83964f` |
 | `canon-cite-check` | `~/dotfiles/tools/skills/canon-cite-check.py` | ссылки канона по слоям | `1e262f1554d4` |
 | `crm-canon-verify` | `~/dotfiles/tools/skills/crm-canon-verify.py` | пять гейтов + selftest | `cca5888897cf` |
 | `catalog` | `~/dotfiles/tools/skills/catalog.py` | генератор каталога скиллов | `86872ae12a8e` |
