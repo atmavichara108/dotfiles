@@ -188,7 +188,7 @@ def main() -> int:
             if r.get("action") in ("delete", "candidate", "skip-protected") or r.get("messages") is not None:
                 print(f"  {r.get('action'):18} {r.get('id','')}  «{r.get('title','')[:40]}»"
                       + (f" msgs={r.get('messages')}" if r.get("messages") is not None else ""))
-        if not args.apply and rows[0]["candidates"]:
+        if not args.apply and summary["candidates"]:
             print("dry-run: для удаления — session-clean.py --apply")
     if args.apply:
         journal({"summary": summary})
