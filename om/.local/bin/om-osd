@@ -5,6 +5,7 @@
   om-osd volume up|down|mute
   om-osd brightness up|down
   om-osd mic toggle
+  om-osd status       # показать текущие значения (громкость/яркость/mute)
   om-osd --dry-run ...   (только показать, без применения)
 """
 from __future__ import annotations
@@ -25,8 +26,38 @@ def _show(title: str, body: str, value: int | None = None):
     if DRY:
         print(f"{title}: {body}" + (f" [{value}%]" if value is not None else ""))
         return
-    L.notify(title, body, tag="osd", value=value, timeout_ms=1500)
+    L.notify(title, body, urgency="normal", tag="osd", value=value,
+             timeout_ms=2500)
 
+
+def _vol_pct() -> int | None:
+    out = L.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], timeout=5).stdout or ""
+    import re as _re
+    m = _re.search(r"(\d+)%", out)
+    return int(m.group(1)) if m else None
+
+def _sink_muted() -> bool:
+    out = L.run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"], timeout=5).stdout or ""
+    return "Mute: yes" in out
+
+def _bright_pct() -> int | None:
+    out = L.run(["brightnessctl", "-m", "info"], timeout=5).stdout or ""
+    import re as _re
+    m = _re.search(r"(\d+)%", out)
+    return int(m.group(1)) if m else None
+
+def status() -> int:
+    v = _vol_pct()
+    b = _bright_pct()
+    m = _sink_muted()
+    body = (f"🔊 {v}% {'MUTE' if m else ''}   ·   🔅 {b}%" if v is not None and b is not None
+            else f"🔊 {v if v is not None else '?'}%   ·   🔅 {b if b is not None else '?'}%")
+    if DRY:
+        print(f"OSD: {body}")
+        return 0
+    ok = L.notify("Состояние", body, urgency="critical", tag="osd", timeout_ms=5000)
+    print(body)
+    return 0 if ok else 1
 
 def volume(args: list[str]) -> int:
     act = args[0] if args else ""
@@ -93,6 +124,8 @@ def main() -> int:
         return brightness(rest)
     if what == "mic":
         return mic(rest)
+    if what == "status":
+        return status()
     print(f"om-osd: неизвестно {what!r}", file=sys.stderr)
     return 2
 

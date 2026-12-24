@@ -121,6 +121,8 @@ keys = [
 
     Key([mod], "F5", lazy.spawn(f"{_om}om-theme random"), desc="Случайные обои + тема «ОМ» (палитра во все слои)"),
     Key([mod], "F1", lazy.spawn(f"{_om}om-cheatsheet"), desc="Шпаргалка горячих клавиш «ОМ» (автогенерация, оверлей)"),
+    Key([mod], "F2", lazy.spawn(f"{_om}om-cheatsheet --keys-rofi"), desc="Все хоткеи (TUI+система) — оверлей"),
+    Key([mod], "F12", lazy.spawn(f"{_om}om-osd status"), desc="OSD: показать громкость/яркость/mute"),
     Key([mod], "F9", lazy.spawn(f"{_om}om-menu"), desc="Меню корабля «ОМ»"),
     Key([mod], "F7", lazy.spawn(f"{_om}om-theme pick"), desc="Тема «ОМ»: выбрать обои (палитра во все слои)"),
 

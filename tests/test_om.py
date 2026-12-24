@@ -112,6 +112,24 @@ def test_om_osd_and_idle_and_menu(tmp_path):
     assert "Тема" in r.stdout and "Агент" in r.stdout
 
 
+def test_om_idle_new_timings_and_cheatsheet_actions(tmp_path):
+    env = _env(tmp_path, OM_KEYS_PY=str(REPO / "qtile/.config/qtile/keys.py"))
+    import importlib.machinery, importlib.util
+    loader = importlib.machinery.SourceFileLoader("om_idle_t", str(BIN / "om-idle"))
+    spec = importlib.util.spec_from_loader("om_idle_t", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    assert mod.DEFAULTS["dim_sec"] == 1800
+    assert mod.DEFAULTS["lock_sec"] == 10800
+    acts, st = mod.step(1900, mod.DEFAULTS, {}, None)
+    assert acts == ["dim"] and st.get("dim") is True
+    acts, st = mod.step(10900, mod.DEFAULTS, st, None)
+    assert acts == ["lock"]
+    r = run([PY, str(BIN / "om-cheatsheet"), "--list-actions"], env=env)
+    assert r.returncode == 0
+    assert "HD ОМ" in r.stdout or "OSD" in r.stdout
+    assert "тема" in r.stdout.lower() and "OSD" in r.stdout
+
 def test_om_updates_parse():
     mod = runpy.run_path(str(BIN / "om-updates"))
     rows = mod["parse"]("aether 4.30.0-1 -> 5.1.0-1\nargagg 0.4.7-3 -> 0.4.7-6 [31d5h]\nnot a line\n")

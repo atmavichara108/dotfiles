@@ -22,7 +22,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import om_lib as L  # noqa: E402
 
-DEFAULTS = {"dim_sec": 300, "lock_sec": 900, "suspend_sec": 0, "poll_sec": 15,
+DEFAULTS = {"dim_sec": 1800, "lock_sec": 10800, "suspend_sec": 0, "poll_sec": 15,
             "busy_procs": ["ffmpeg", "makepkg", "paru", "yay", "make", "gcc"],
             "audio_hold": True}
 DIM_LEVEL = "0.35"
@@ -172,13 +172,13 @@ def selftest() -> int:
         fails += 0 if cond else 1
 
     a, s = step(10, cfg, {}, None); chk("простой 10с — тишина", a == [] and s == {})
-    a, s = step(400, cfg, {}, None); chk("dim на 400с", a == ["dim"] and s.get("dim"))
-    a, s = step(400, cfg, s, None); chk("повторно не dim", a == [] and s.get("dim"))
-    a, s = step(1000, cfg, s, None); chk("lock на 1000с", a == ["lock"])
-    a, s = step(1000, cfg, s, "proc:make"); chk("busy → undim+reset", a == ["undim"] and s == {})
+    a, s = step(1900, cfg, {}, None); chk("dim на 1900с (30 мин)", a == ["dim"] and s.get("dim"))
+    a, s = step(1900, cfg, s, None); chk("повторно не dim", a == [] and s.get("dim"))
+    a, s = step(10900, cfg, s, None); chk("lock на 10900с (3 ч)", a == ["lock"])
+    a, s = step(10900, cfg, s, "proc:make"); chk("busy → undim+reset", a == ["undim"] and s == {})
     a, s = step(5, cfg, {"dim": True}, None); chk("активность → undim", a == ["undim"] and s == {})
     cfg2 = dict(cfg, suspend_sec=3600)
-    a, s = step(4000, cfg2, {"dim": True, "locked": True}, None)
+    a, s = step(40000, cfg2, {"dim": True, "locked": True}, None)
     chk("suspend при suspend_sec>0", "suspend" in a)
     print(f"ИТОГ: {'PASS' if not fails else 'FAIL'} — {fails} fails")
     return 0 if not fails else 1

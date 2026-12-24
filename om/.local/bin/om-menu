@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import om_lib as L  # noqa: E402
 
 SELF_DIR = Path(__file__).resolve().parent
+OM = L.HOME / ".local/bin"
 
 
 def _om(name: str) -> list[str]:
@@ -72,7 +73,10 @@ def run_action(key: str) -> int:
         rofi_show("Прокси", (r.stdout or r.stderr or "?")[:2000])
         return 0
     if key == "cheatsheet":
-        return L.run(_om("om-cheatsheet"), timeout=300, env=env).returncode
+        r = L.run([str(OM / "om-cheatsheet"), "--keys-rofi"], timeout=300, env=env)
+        return r.returncode
+    if key == "osd":
+        return L.run([str(OM / "om-osd"), "status"], timeout=30, env=env).returncode
     if key == "docs":
         doc = L.HOME / "dotfiles/docs/om-operation.md"
         return L.run(["alacritty", "-e", "nvim", "-R", str(doc)], timeout=10, env=env).returncode if L.have("alacritty") else 1
@@ -102,6 +106,7 @@ ITEMS = [
     ("🧰  Сервисы systemd --user", "services"),
     ("🌐  Прокси · статус", "proxy"),
     ("⌨  Горячие клавиши", "cheatsheet"),
+    ("📊  OSD: показать состояние", "osd"),
     ("📖  Операция «ОМ» — документация", "docs"),
     ("🤖  Агент в проекте", "agent"),
     ("🔒  Заблокировать экран", "lock"),

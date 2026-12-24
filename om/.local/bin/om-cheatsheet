@@ -148,6 +148,64 @@ def build() -> list[dict]:
     return entries
 
 
+def om_actions() -> list[tuple[str, str]]:
+    """Действия «ОМ» и базовые команды из реестра helpctl (выполняются по выбору)."""
+    om = L.HOME / ".local/bin"
+    acts = [
+        ("🎨  ОМ · тема: выбрать обои", f"{om}/om-theme pick"),
+        ("🎲  ОМ · тема: случайные обои", f"{om}/om-theme random"),
+        ("🖥  ОМ · меню (все действия)", f"{om}/om-menu"),
+        ("📸  ОМ · снапшот создать", f"{om}/om-snapshot create --tag f1"),
+        ("🔄  ОМ · сводка обновлений", f"{om}/om-updates --notify"),
+        ("📊  ОМ · OSD: показать состояние", f"{om}/om-osd status"),
+        ("🔒  ОМ · заблокировать экран", "/usr/local/bin/lock.sh"),
+        ("📖  ОМ · справка всех хоткеев", f"{om}/om-cheatsheet --keys-rofi"),
+    ]
+    seen = {label for label, _ in acts}
+    if REGISTRY.exists():
+        for line in REGISTRY.read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            cmd = (rec.get("cmd") or "").strip()
+            if not cmd:
+                continue
+            label = f"▶  {rec.get('name', '')} — {rec.get('desc', '')}"
+            hint = (rec.get("hint") or "").strip()
+            if hint:
+                label += f"  [{hint}]"
+            if label not in seen:
+                seen.add(label)
+                acts.append((label, cmd))
+    # TUI-подсказки (registry без cmd): выбор показывает подсказку, не запускает
+    if REGISTRY.exists():
+        for line in REGISTRY.read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("cmd") or rec.get("source") != "opencode-tui":
+                continue
+            hint = (rec.get("hint") or "").strip()
+            if not hint:
+                continue
+            label = f"⌨  {hint} — {rec.get('name', '')}"
+            acts.append((label, f"HINT:{rec.get('desc', hint)}"))
+    return acts
+
+
+def keys_rofi(lines: list[str]) -> int:
+    if not L.have("rofi"):
+        print("\n".join(lines))
+        return 0
+    L.run(["rofi", "-dmenu", "-i", "-p", "⌨ Все хоткеи (справка)",
+           "-theme-str", "window { width: 75%; height: 85%; }"],
+          input_text="\n".join(lines) + "\n", timeout=300,
+          env=L.session_env())
+    return 0
+
+
 def main() -> int:
     entries = build()
     lines = [f"{e['combo']} — {e['desc']}" for e in entries]
@@ -157,14 +215,44 @@ def main() -> int:
     if "--json" in sys.argv:
         print(json.dumps(entries, ensure_ascii=False, indent=1))
         return 0
-    if "--print" in sys.argv or not L.have("rofi"):
+    if "--print" in sys.argv:
         print("\n".join(lines))
         return 0
-    L.run(["rofi", "-dmenu", "-i", "-p", "⌨ Горячие клавиши",
-           "-theme-str", "window { width: 70%; height: 80%; }"],
-          input_text="\n".join(lines) + "\n", timeout=300,
-          env=L.session_env())
-    return 0
+    if "--list-actions" in sys.argv:
+        for label, cmd in om_actions():
+            print(f"{label}\t{cmd}")
+        return 0
+    if "--keys-rofi" in sys.argv or not L.have("rofi"):
+        return keys_rofi(lines)
+    acts = om_actions()
+    if "--select" in sys.argv:
+        i = sys.argv.index("--select")
+        sel = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
+        for label, cmd in acts:
+            if label == sel or sel == cmd:
+                if cmd.startswith("HINT:"):
+                    L.notify("Хоткей (TUI)", cmd[5:], tag="om", timeout_ms=6000)
+                    return 0
+                return L.run(["/bin/sh", "-c", cmd], timeout=300,
+                             env=L.session_env()).returncode
+        print(f"om-cheatsheet: нет действия {sel!r}", file=sys.stderr)
+        return 2
+    labels = [label for label, _ in acts]
+    r = L.run(["rofi", "-dmenu", "-i", "-p", "⌨ Действие (ОМ)",
+               "-mesg", "Enter — выполнить · Esc — выход"],
+              input_text="\n".join(labels) + "\n", timeout=300,
+              env=L.session_env())
+    sel = (r.stdout or "").strip()
+    if r.returncode != 0 or not sel:
+        return 1
+    for label, cmd in acts:
+        if label == sel:
+            if cmd.startswith("HINT:"):
+                L.notify("Хоткей (TUI)", cmd[5:], tag="om", timeout_ms=6000)
+                return 0
+            return L.run(["/bin/sh", "-c", cmd], timeout=300,
+                         env=L.session_env()).returncode
+    return 1
 
 
 if __name__ == "__main__":

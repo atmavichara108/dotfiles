@@ -27,7 +27,12 @@ om-theme apply     # переприменить слои из текущей п�
 om-theme list      # список обоев
 om-theme current   # текущая тема + палитра (json)
 ```
-Горячие клавиши: `Super+F7` — выбор темы, `Super+F5` — случайные обои.
+Горячие клавиши (все работают поверх TUI, ввод в терминал не нужен):
+`Super+F1` — **меню действий** (выбор строки запускает команду: тема, снапшот,
+обновления, OSD, блокировка, + команды/подсказки TUI из helpctl),
+`Super+F2` — оверлей **всех хоткеев** (TUI + система),
+`Super+F5` — случайные обои, `Super+F7` — выбор темы, `Super+F9` — меню корабля,
+`Super+F12` — Large-OSD: текущая громкость/яркость/mute.
 
 ## 2. Единое меню корабля — `om-menu`
 
@@ -66,7 +71,7 @@ om-webapp --remove <slug>
 ## 5. Политика простоя — `om-idle`
 
 `om-idle.service` (systemd --user, Restart=always) — раз в `poll_sec` (15с) читает
-XScreenSaver idle (ctypes libX11/libXss). Правило: dim (300с) → lock (900с,
+XScreenSaver idle (ctypes libX11/libXss). Правило: dim (1800с = 30 мин) → lock (10800с = 3 ч,
 `/usr/local/bin/lock.sh`) → suspend (по умолчанию ВЫКЛ, `suspend_sec=0`).
 Исключения (`busy`): файл `~/.local/state/om/idle-hold`, звук (pactl sink-input RUNNING),
 процессы `busy_procs` (ffmpeg/makepkg/paru/yay/make/gcc), loadavg > 2×CPU — тогда
