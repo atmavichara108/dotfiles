@@ -17,7 +17,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { appendFileSync, readFileSync, existsSync } from "node:fs"
 import { Database } from "bun:sqlite"
-import { appendCapture, buildCapture, classifyFailure, notifyUser, routeIncident } from "../lib/bugfix-capture-helpers.js"
+import { appendCapture, buildCapture, classifyFailure, routeIncident } from "../lib/bugfix-capture-helpers.js"
 
 const PASSIVE = process.env.BUGFIX_PLUGIN === "off";
 const ACTIVE_MODE = true; // Phase 2–4: routing, notifications, subagent-recovery
@@ -44,7 +44,10 @@ async function capture(source: string, directory: string, sessionID: unknown, fi
     }
     await appendCapture(STATE_DIR, record)
     if (ACTIVE_MODE) {
-      void notifyUser("OpenCode Capture", `Сбой захвачен: ${record.safe_hint}`);
+      // Слово владельца 21.12 «убери все оповещения в даст из опенкода» + «эти тоже»
+      // (скрин, 21.12): dunst-попапы OpenCode отключены. Канал был:
+      // notifyUser → notify-send. Осталось: журнал capture/ + очередь pending/
+      // (routeIncident) и synthetic-сообщение родителю (notifyParent) — не dunst.
       void routeIncident(STATE_DIR, record);
     }
   } catch (err) {
@@ -185,7 +188,6 @@ export default Plugin.define({
             void notifyParent(r.parent_id, String(r.agent ?? "subagent"), r.idle_outcome, r.id)
           }
           if (notified > 0) {
-            void notifyUser("OpenCode Recovery", `boot-sweep: ${notified} прерванных субагентов — родителям отправлены уведомления`)
             console.error(`[bugfix-capture] boot-sweep: notified ${notified}`)
           } else {
             console.error("[bugfix-capture] boot-sweep: clean")
@@ -276,7 +278,6 @@ export default Plugin.define({
             recoveryNotified.add(sessionID)
             const directory = asRecord(info.location).directory ?? ctx.location?.directory ?? ""
             void capture("session", directory, sessionID, { agent, outcome, parent: "present" })
-            void notifyUser("OpenCode Recovery", `Субагент ${agent} упал (${outcome}) — родителю отправлено уведомление`)
             if (ACTIVE_MODE) void notifyParent(parentID, agent, outcome, sessionID)
             continue
           }

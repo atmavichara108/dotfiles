@@ -1,6 +1,6 @@
 // bugfix-capture-helpers.js — чистая логика capture-плагина BF-20261010-01 (Phase 1).
-import { exec } from "node:child_process"
-import { promisify } from "node:util"
+// Слово владельца 21.12: dunst-оповещения из OpenCode убраны — exec/promisify
+// (нужны были только notifyUser) больше не импортируются.
 // Spec: docs/specs/bugfix-failure-rule.md + docs/specs/bugfix-proactive-plugin.md (S3–S7).
 // zero-LLM, metadata-only, fail-closed redaction. Никаких prompt/output/secret/path
 // в записях; сырой текст ошибки только входит в классификатор и НЕ сохраняется.
@@ -167,22 +167,11 @@ export function projectSlugFromDir(directory) {
   return parts[parts.length - 1] ?? ""
 }
 
-// ── Phase 2 (Route) и Phase 3 (Notify) — BF-20261010-01 ──
-
-/**
- * Phase 3: системное уведомление через notify-send (dunst). Только safe_hint,
- * никаких raw-значений (те же ограничения, что и у записи).
- */
-export async function notifyUser(title, message) {
-  try {
-    const execAsync = promisify(exec)
-    const cleanTitle = String(title).replace(/"/g, '\\"')
-    const cleanMsg = String(message).replace(/"/g, '\\"')
-    await execAsync(`notify-send "${cleanTitle}" "${cleanMsg}"`)
-  } catch {
-    console.error("[bugfix-capture] notify-send failed")
-  }
-}
+// ── Phase 2 (Route) — BF-20261010-01 ──
+// Phase 3 (notifyUser → notify-send/dunst) удалена словом владельца 21.12
+// «убери все оповещения в даст из опенкода» + «эти тоже» (скрин): OpenCode не
+// должен всплывать в dunst. Наблюдаемость сохранена: журнал capture/,
+// очередь pending/ (routeIncident), synthetic-сообщения родителям.
 
 /**
  * Phase 2: заявка в очередь pending/ для асинхронного разбора (/bugfix).
