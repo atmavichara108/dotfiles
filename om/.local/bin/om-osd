@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""om-osd — единый OSD для звука/яркости/микрофона (через dunstify value-bar).
+
+Использование:
+  om-osd volume up|down|mute
+  om-osd brightness up|down
+  om-osd mic toggle
+  om-osd --dry-run ...   (только показать, без применения)
+"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import om_lib as L  # noqa: E402
+
+DRY = "--dry-run" in sys.argv
+if DRY:
+    sys.argv.remove("--dry-run")
+
+
+def _show(title: str, body: str, value: int | None = None):
+    if DRY:
+        print(f"{title}: {body}" + (f" [{value}%]" if value is not None else ""))
+        return
+    L.notify(title, body, tag="osd", value=value, timeout_ms=1500)
+
+
+def volume(args: list[str]) -> int:
+    act = args[0] if args else ""
+    if act in ("up", "down"):
+        delta = "+5%" if act == "up" else "-5%"
+        if not DRY:
+            L.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", delta], timeout=5)
+    elif act == "mute":
+        if not DRY:
+            L.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"], timeout=5)
+    else:
+        return 2
+    if DRY:
+        _show("Громкость", act, None)
+        return 0
+    vol = L.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], timeout=5).stdout or ""
+    m = re.search(r"(\d+)%", vol)
+    pct = int(m.group(1)) if m else None
+    muted = "Mute: yes" in (L.run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"], timeout=5).stdout or "")
+    body = "выкл (mute)" if muted else (f"{pct}%" if pct is not None else "?")
+    _show("Громкость", body, None if muted else pct)
+    return 0
+
+
+def brightness(args: list[str]) -> int:
+    act = args[0] if args else ""
+    if act not in ("up", "down"):
+        return 2
+    if not DRY:
+        L.run(["brightnessctl", "set", "+5%" if act == "up" else "5%-"], timeout=5)
+    if DRY:
+        _show("Яркость", act, None)
+        return 0
+    out = L.run(["brightnessctl", "-m", "info"], timeout=5).stdout or ""
+    m = re.search(r"(\d+)%", out)
+    pct = int(m.group(1)) if m else None
+    _show("Яркость", f"{pct}%" if pct is not None else "?", pct)
+    return 0
+
+
+def mic(args: list[str]) -> int:
+    if not args or args[0] not in ("toggle", "mute"):
+        return 2
+    if not DRY:
+        L.run(["pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle"], timeout=5)
+    if DRY:
+        _show("Микрофон", "toggle", None)
+        return 0
+    out = L.run(["pactl", "get-source-mute", "@DEFAULT_SOURCE@"], timeout=5).stdout or ""
+    muted = "Mute: yes" in out
+    _show("Микрофон", "выкл (mute)" if muted else "вкл", None if muted else 100)
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    what = sys.argv[1]
+    rest = sys.argv[2:]
+    if what == "volume":
+        return volume(rest)
+    if what == "brightness":
+        return brightness(rest)
+    if what == "mic":
+        return mic(rest)
+    print(f"om-osd: неизвестно {what!r}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

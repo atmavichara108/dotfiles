@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""om-bootstrap — провижининг-чек машины «ОМ»: пакеты/бинарники, stow-ссылки,
+сгенерированные файлы темы, systemd-юниты. Ничего не меняет (read-only).
+
+Использование: om-bootstrap [--json]
+Коды: 0 — нет FAIL (WARN допустимы); 1 — есть FAIL.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import om_lib as L  # noqa: E402
+
+BINARIES = ["alacritty", "rofi", "dunst", "dunstify", "picom", "feh", "flameshot",
+            "wal", "wallust", "btop", "bat", "nvim", "tmux", "lazygit", "copyq",
+            "nitrogen", "xclip", "xrandr", "xdotool", "checkupdates"]
+DIRS = ["~/wallpapers", "~/.local/bin", "~/dotfiles", "~/.config/om",
+        "~/.cache/om", "~/.config/btop/themes", "~/.config/bat/themes"]
+STOW_LINKS = ["~/.config/qtile/config.py", "~/.config/nvim/init.lua",
+              "~/.config/alacritty/alacritty.toml", "~/.tmux.conf",
+              "~/.config/rofi/config.rasi", "~/.config/dunst/dunstrc",
+              "~/.local/bin/om-theme", "~/.local/bin/om-menu"]
+GEN_FILES = ["~/.config/om/rofi-colors.rasi", "~/.config/om/alacritty-colors.toml",
+             "~/.config/om/gtk-colors.css", "~/.config/om/nvim-theme.lua",
+             "~/.config/om/tmux-colors.conf", "~/.cache/om/dunstrc",
+             "~/.config/btop/themes/wal.theme", "~/.config/bat/themes/om.tmTheme"]
+UNITS_ACTIVE = ["dunst.service", "om-idle.service", "om-updates.timer"]
+UNITS_TIMERS = ["om-updates.timer"]
+
+
+def check_all() -> list[dict]:
+    rows = []
+
+    def add(group: str, name: str, status: str, detail: str = ""):
+        rows.append({"group": group, "name": name, "status": status, "detail": detail})
+
+    for b in BINARIES:
+        add("bin", b, "PASS" if L.have(b) else "FAIL")
+    for name in ("paru", "yay"):
+        if L.have(name):
+            add("bin", name, "PASS")
+            break
+    else:
+        add("bin", "paru|yay", "FAIL", "нужен AUR-хелпер")
+    for d in DIRS:
+        p = Path(d).expanduser()
+        add("dir", d, "PASS" if p.is_dir() else "FAIL")
+    for f in STOW_LINKS:
+        p = Path(f).expanduser()
+        if not p.exists():
+            add("stow", f, "FAIL", "нет файла")
+        else:
+            real = os.path.realpath(p)
+            ok = "/dotfiles/" in real
+            add("stow", f, "PASS" if ok else "WARN",
+                "→ dotfiles" if ok else f"не ссылка на dotfiles: {real}")
+    for f in GEN_FILES:
+        p = Path(f).expanduser()
+        add("generated", f, "PASS" if p.exists() else "WARN", "" if p.exists() else "запусти: om-theme apply")
+    if L.have("systemctl"):
+        for u in UNITS_ACTIVE:
+            r = L.run(["systemctl", "--user", "is-active", u], timeout=5)
+            add("unit", u, "PASS" if (r.stdout or "").strip() == "active" else "FAIL",
+                (r.stdout or r.stderr or "").strip())
+        for u in UNITS_TIMERS:
+            r = L.run(["systemctl", "--user", "is-enabled", u], timeout=5)
+            add("unit", u + " (enabled)", "PASS" if (r.stdout or "").strip() == "enabled" else "FAIL",
+                (r.stdout or r.stderr or "").strip())
+    return rows
+
+
+def main() -> int:
+    rows = check_all()
+    fails = sum(1 for r in rows if r["status"] == "FAIL")
+    warns = sum(1 for r in rows if r["status"] == "WARN")
+    if "--json" in sys.argv:
+        print(json.dumps({"rows": rows, "fail": fails, "warn": warns},
+                         ensure_ascii=False, indent=1))
+    else:
+        for r in rows:
+            if r["status"] != "PASS":
+                print(f"  {r['status']:4} {r['group']:9} {r['name']} {r['detail']}".rstrip())
+        print(f"ИТОГ: PASS {len(rows) - fails - warns} · WARN {warns} · FAIL {fails} (всего {len(rows)})")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""om-updates — сводка доступных обновлений (pacman checkupdates + AUR paru/yay).
+
+Ничего не устанавливает (только чтение). Пишет
+~/.local/state/om/updates.json; --notify шлёт dunstify-строку.
+Использование: om-updates [--quiet] [--notify] [--json]
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import om_lib as L  # noqa: E402
+
+LINE_RE = re.compile(r"^(\S+)\s+(\S+)\s+->\s+(\S+)(?:\s+\[(.*)\])?\s*$")
+
+
+def parse(lines: str):
+    out = []
+    for line in lines.splitlines():
+        m = LINE_RE.match(line.strip())
+        if not m:
+            continue
+        out.append({"name": m.group(1), "old": m.group(2), "new": m.group(3),
+                    **({"note": m.group(4)} if m.group(4) else {})})
+    return out
+
+
+def official():
+    if not L.have("checkupdates"):
+        return None
+    r = L.run(["checkupdates"], timeout=120)
+    return parse(r.stdout or "")
+
+
+def aur():
+    tool = "paru" if L.have("paru") else ("yay" if L.have("yay") else None)
+    if not tool:
+        return None
+    r = L.run([tool, "-Qua"], timeout=120)
+    return parse(r.stdout or "")
+
+
+def main() -> int:
+    quiet = "--quiet" in sys.argv
+    as_json = "--json" in sys.argv
+    do_notify = "--notify" in sys.argv
+    off = official()
+    au = aur()
+    data = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "official": off or [], "aur": au or [],
+            "counts": {"official": len(off or []), "aur": len(au or [])}}
+    L.ensure_dirs()
+    L.write_json_atomic(L.STATE / "updates.json", data)
+    total = data["counts"]["official"] + data["counts"]["aur"]
+    if as_json:
+        print(json.dumps(data, ensure_ascii=False, indent=1))
+    elif not quiet:
+        print(f"Обновления: официальных {data['counts']['official']}, AUR {data['counts']['aur']} (всего {total})")
+        for u in (off or []):
+            print(f"  [repo] {u['name']} {u['old']} -> {u['new']}")
+        for u in (au or []):
+            print(f"  [aur]  {u['name']} {u['old']} -> {u['new']}")
+    if do_notify and not quiet:
+        body = f"официальных: {data['counts']['official']} · AUR: {data['counts']['aur']}"
+        L.notify("Обновления", body if total else "обновлений нет",
+                 tag="updates", value=None)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

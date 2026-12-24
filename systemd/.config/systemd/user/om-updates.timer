@@ -1,0 +1,11 @@
+[Unit]
+Description=ОМ: сводка обновлений 2 раза в сутки
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=12h
+AccuracySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

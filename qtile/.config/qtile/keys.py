@@ -12,6 +12,7 @@ mod = "mod4"
 myTerm = "alacritty"
 _default_proxy = "socks5h://127.0.0.1:10808"
 _proxy = os.environ.get("ALL_PROXY") or _default_proxy
+_om = os.path.expanduser("~/.local/bin/")
 
 myBrowser = "sh $HOME/.local/bin/google-chrome-proxy"
 
@@ -103,12 +104,12 @@ keys = [
     Key([mod], "period", lazy.next_screen(), desc='Move focus to next monitor'),
     Key([mod], "comma", lazy.prev_screen(), desc='Move focus to prev monitor'),
 
-    Key([], "XF86AudioRaiseVolume", lazy.spawn("pactl set-sink-volume @DEFAULT_SINK@ +5%")),
-    Key([], "XF86AudioLowerVolume", lazy.spawn("pactl set-sink-volume @DEFAULT_SINK@ -5%")),
-    Key([], "XF86AudioMute", lazy.spawn("pactl set-sink-mute @DEFAULT_SINK@ toggle")),
-    Key([], "XF86AudioMicMute", lazy.spawn("pactl set-source-mute @DEFAULT_SOURCE@ toggle")),
-    Key([], "XF86MonBrightnessUp", lazy.spawn("brightnessctl set +5%")),
-    Key([], "XF86MonBrightnessDown", lazy.spawn("brightnessctl set 5%-")),
+    Key([], "XF86AudioRaiseVolume", lazy.spawn(f"{_om}om-osd volume up")),
+    Key([], "XF86AudioLowerVolume", lazy.spawn(f"{_om}om-osd volume down")),
+    Key([], "XF86AudioMute", lazy.spawn(f"{_om}om-osd volume mute")),
+    Key([], "XF86AudioMicMute", lazy.spawn(f"{_om}om-osd mic toggle")),
+    Key([], "XF86MonBrightnessUp", lazy.spawn(f"{_om}om-osd brightness up")),
+    Key([], "XF86MonBrightnessDown", lazy.spawn(f"{_om}om-osd brightness down")),
     Key([], "XF86Bluetooth", lazy.spawn("bluetoothctl power $(bluetoothctl show | grep Powered | awk '{print $2}' | grep -q yes && echo 'off' || echo 'on')")),
     Key([mod], "F10", lazy.spawn("/usr/local/bin/lock.sh"), desc="Lock screen"),
     Key([], "XF86Favorites", lazy.spawn("rofimoji --action type copy")),
@@ -118,8 +119,10 @@ keys = [
     Key(["mod1"], "Right", lazy.screen.next_group(), desc="Next workspace"),
     Key([mod], "Left", lazy.screen.prev_group(), desc="Previous workspace"),
 
-    Key([mod], "F5", lazy.spawn("wal-set"), desc="Random wallpaper + new palette"),
-    Key([mod], "F1", lazy.spawn(os.path.expanduser("~/.local/bin/helpctl") + " rofi hotkeys"), desc="Help picker: все хоткеи (system+TUI)"),
+    Key([mod], "F5", lazy.spawn(f"{_om}om-theme random"), desc="Случайные обои + тема «ОМ» (палитра во все слои)"),
+    Key([mod], "F1", lazy.spawn(f"{_om}om-cheatsheet"), desc="Шпаргалка горячих клавиш «ОМ» (автогенерация, оверлей)"),
+    Key([mod], "F9", lazy.spawn(f"{_om}om-menu"), desc="Меню корабля «ОМ»"),
+    Key([mod], "F7", lazy.spawn(f"{_om}om-theme pick"), desc="Тема «ОМ»: выбрать обои (палитра во все слои)"),
 
     Key([mod, "shift"], "period", lazy.window.toscreen(1), desc="Move window to next monitor"),
     Key([mod, "shift"], "comma", lazy.window.toscreen(0), desc="Move window to prev monitor"),

@@ -2,8 +2,11 @@
 # ALACRITTY — Dual 4K / tmux primary workflow
 # ============================================================
 # Opacity управляется picom rules (0.88 для Alacritty).
-# Цвета не задаём — во второй волне подключим через тему.
+# Цвета — из темы «ОМ»: [general].import → ~/.config/om/alacritty-colors.toml (om-theme).
 # ============================================================
+
+[general]
+import = ["/home/rudra/.config/om/alacritty-colors.toml"]
 
 [env]
 TERM = "xterm-256color"

@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""om-idle — политика простоя: dim → lock → suspend, с исключениями для агентов/сборок.
+
+Конфиг (необязателен): ~/.config/om/idle.json
+  {"dim_sec": 300, "lock_sec": 900, "suspend_sec": 0, "poll_sec": 15,
+   "busy_procs": ["ffmpeg", "makepkg", "paru", "yay", "make", "gcc"],
+   "audio_hold": true}
+suspend_sec=0 — авто-сон выключен по умолчанию (включается ключом в конфиге).
+Исключение: файл ~/.local/state/om/idle-hold, громкий звук (pactl RUNNING),
+процессы из busy_procs или loadavg > 2×cpu.
+
+Команды: om-idle run (systemd-сервис) | om-idle check | om-idle selftest
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import om_lib as L  # noqa: E402
+
+DEFAULTS = {"dim_sec": 300, "lock_sec": 900, "suspend_sec": 0, "poll_sec": 15,
+            "busy_procs": ["ffmpeg", "makepkg", "paru", "yay", "make", "gcc"],
+            "audio_hold": True}
+DIM_LEVEL = "0.35"
+LOCK_SH = "/usr/local/bin/lock.sh"
+
+
+def load_cfg() -> dict:
+    cfg = dict(DEFAULTS)
+    user = L.read_json(L.CFG / "idle.json") or {}
+    if isinstance(user, dict):
+        cfg.update(user)
+    return cfg
+
+
+class _XssInfo(ctypes.Structure):
+    _fields_ = [("window", ctypes.c_ulong), ("state", ctypes.c_int),
+                ("kind", ctypes.c_int), ("til_or_since", ctypes.c_ulong),
+                ("idle", ctypes.c_ulong), ("eventMask", ctypes.c_ulong)]
+
+
+def idle_ms() -> int | None:
+    env = L.session_env()
+    for k in ("DISPLAY", "XAUTHORITY"):
+        if not os.environ.get(k) and env.get(k):
+            os.environ[k] = env[k]
+    try:
+        x11 = ctypes.CDLL("libX11.so.6")
+        xss = ctypes.CDLL("libXss.so.1")
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        dpy = x11.XOpenDisplay(None)
+        if not dpy:
+            return None
+        try:
+            root = x11.XDefaultRootWindow(dpy)
+            xss.XScreenSaverAllocInfo.restype = ctypes.POINTER(_XssInfo)
+            info = xss.XScreenSaverAllocInfo()
+            xss.XScreenSaverQueryInfo.argtypes = [ctypes.c_void_p, ctypes.c_ulong,
+                                                  ctypes.POINTER(_XssInfo)]
+            if not xss.XScreenSaverQueryInfo(dpy, root, info):
+                return None
+            return int(info.contents.idle)
+        finally:
+            x11.XCloseDisplay(dpy)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _outputs() -> list[str]:
+    r = L.run(["xrandr", "--query"], timeout=5, env=L.session_env())
+    outs = []
+    for line in (r.stdout or "").splitlines():
+        if " connected" in line:
+            outs.append(line.split()[0])
+    return outs
+
+
+def busy(cfg: dict) -> str | None:
+    if (L.STATE / "idle-hold").exists():
+        return "hold-file"
+    for proc in cfg.get("busy_procs") or []:
+        r = L.run(["pgrep", "-x", str(proc)], timeout=5)
+        if r.returncode == 0:
+            return f"proc:{proc}"
+    if cfg.get("audio_hold", True):
+        r = L.run(["pactl", "list", "sink-inputs"], timeout=5)
+        if "state: RUNNING" in (r.stdout or ""):
+            return "audio"
+    try:
+        load1 = os.getloadavg()[0]
+        if load1 > 2 * (os.cpu_count() or 1):
+            return f"load:{load1:.1f}"
+    except OSError:
+        pass
+    return None
+
+
+def step(idle_sec: float, cfg: dict, state: dict, busy_reason: str | None):
+    """Чистое правило: (действия, новое состояние)."""
+    acts: list[str] = []
+    dim_sec = float(cfg.get("dim_sec", 300))
+    lock_sec = float(cfg.get("lock_sec", 900))
+    susp_sec = float(cfg.get("suspend_sec", 0) or 0)
+    if busy_reason or idle_sec < dim_sec:
+        if state.get("dim"):
+            acts.append("undim")
+        return acts, {}
+    st = dict(state)
+    if idle_sec >= dim_sec and not st.get("dim"):
+        acts.append("dim")
+        st["dim"] = True
+    if lock_sec > 0 and idle_sec >= lock_sec and not st.get("locked"):
+        acts.append("lock")
+        st["locked"] = True
+    if susp_sec > 0 and idle_sec >= susp_sec and not st.get("suspended"):
+        acts.append("suspend")
+        st["suspended"] = True
+    return acts, st
+
+
+def do_actions(acts: list[str]) -> None:
+    env = L.session_env()
+    outs = _outputs()
+    for act in acts:
+        if act == "dim":
+            for o in outs:
+                L.run(["xrandr", "--output", o, "--brightness", DIM_LEVEL],
+                      timeout=5, env=env)
+        elif act == "undim":
+            for o in outs:
+                L.run(["xrandr", "--output", o, "--brightness", "1.0"],
+                      timeout=5, env=env)
+        elif act == "lock":
+            if os.path.exists(LOCK_SH):
+                L.run([LOCK_SH], timeout=10, env=env)
+        elif act == "suspend":
+            if L.have("systemctl"):
+                L.run(["systemctl", "suspend"], timeout=10)
+
+
+def run_loop(quiet: bool = False) -> int:
+    cfg = load_cfg()
+    state: dict = {}
+    while True:
+        ms = idle_ms()
+        if ms is None:
+            time.sleep(max(5, int(cfg["poll_sec"])))
+            continue
+        b = busy(cfg)
+        acts, state = step(ms / 1000.0, cfg, state, b)
+        if acts:
+            do_actions(acts)
+            if not quiet:
+                print(f"om-idle: idle={ms // 1000}s busy={b} actions={acts}", flush=True)
+        time.sleep(max(1, int(cfg["poll_sec"])))
+
+
+def selftest() -> int:
+    cfg = dict(DEFAULTS)
+    fails = 0
+
+    def chk(name, cond):
+        nonlocal fails
+        print(("PASS  " if cond else "FAIL  ") + name)
+        fails += 0 if cond else 1
+
+    a, s = step(10, cfg, {}, None); chk("простой 10с — тишина", a == [] and s == {})
+    a, s = step(400, cfg, {}, None); chk("dim на 400с", a == ["dim"] and s.get("dim"))
+    a, s = step(400, cfg, s, None); chk("повторно не dim", a == [] and s.get("dim"))
+    a, s = step(1000, cfg, s, None); chk("lock на 1000с", a == ["lock"])
+    a, s = step(1000, cfg, s, "proc:make"); chk("busy → undim+reset", a == ["undim"] and s == {})
+    a, s = step(5, cfg, {"dim": True}, None); chk("активность → undim", a == ["undim"] and s == {})
+    cfg2 = dict(cfg, suspend_sec=3600)
+    a, s = step(4000, cfg2, {"dim": True, "locked": True}, None)
+    chk("suspend при suspend_sec>0", "suspend" in a)
+    print(f"ИТОГ: {'PASS' if not fails else 'FAIL'} — {fails} fails")
+    return 0 if not fails else 1
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
+    if cmd in ("-h", "--help"):
+        print(__doc__); return 0
+    if cmd == "selftest":
+        return selftest()
+    if cmd == "check":
+        cfg = load_cfg()
+        ms = idle_ms()
+        print(json.dumps({"idle_ms": ms, "busy": busy(cfg),
+                          "config": cfg}, ensure_ascii=False, indent=1))
+        return 0 if ms is not None else 1
+    if cmd == "run":
+        return run_loop()
+    print(f"om-idle: неизвестно {cmd!r}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

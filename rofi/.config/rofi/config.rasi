@@ -22,17 +22,8 @@ configuration {
     font:                "JetBrainsMono Nerd Font 26";
 }
 
-/* --- Palette (нейтральная, готова к замене) --- */
-* {
-    bg:       #1a1b26cc;
-    bg-alt:   #24283bcc;
-    fg:       #c0caf5;
-    fg-dim:   #565f89;
-    accent:   #7aa2f7;
-    urgent:   #f7768e;
-    border-c: #3d59a1;
-    sel:      #283457;
-}
+/* --- Palette: генерируется om-theme (операция «ОМ») --- */
+@import "/home/rudra/.config/om/rofi-colors.rasi"
 
 /* --- Window --- */
 window {

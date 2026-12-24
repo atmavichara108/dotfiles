@@ -59,6 +59,7 @@ packages=(
   "xdg" "environment.d" "systemd" "proxyctl" "syncthing"
   "scripts"
   "helpreg"
+  "om"
   "opencode-global"
   "mcode"
 )

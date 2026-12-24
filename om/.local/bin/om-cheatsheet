@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""om-cheatsheet — автогенерация шпаргалки горячих клавиш (qtile keys.py + helpctl).
+
+Читает qtile keys.py (ТОЛЬКО чтение), извлекает все Key(...) и KeyChord(...)
+с desc; добавляет записи helpctl-реестра с hint, которых нет среди найденных
+сочетаний. Пишет ~/.cache/om/cheatsheet.md и показывает оверлей в rofi dmenu.
+
+Использование: om-cheatsheet [--print] [--json] [--rofi]
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import om_lib as L  # noqa: E402
+
+KEYS_PY = Path(os.environ.get(
+    "OM_KEYS_PY", str(L.HOME / "dotfiles/qtile/.config/qtile/keys.py"))).expanduser()
+REGISTRY = Path(os.environ.get(
+    "OM_HELP_REGISTRY",
+    str(L.HOME / "dotfiles/helpreg/.config/help-registry/registry.jsonl"))).expanduser()
+
+MODMAP = {"mod4": "Super", "mod": "Super", "mod1": "Alt", "shift": "Shift",
+          "control": "Ctrl", "ctrl": "Ctrl"}
+
+
+def _call_spans(text: str, name: str):
+    spans = []
+    i = 0
+    pat = name + "("
+    while True:
+        idx = text.find(pat, i)
+        if idx < 0:
+            break
+        if idx > 0 and (text[idx - 1].isalnum() or text[idx - 1] == "_"):
+            i = idx + 1
+            continue
+        j = idx + len(pat)
+        depth = 1
+        inq = None
+        esc = False
+        while j < len(text) and depth > 0:
+            ch = text[j]
+            if inq:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == inq:
+                    inq = None
+            else:
+                if ch in "\"'":
+                    inq = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+            j += 1
+        spans.append((idx, j, text[idx + len(pat): j - 1]))
+        i = j
+    return spans
+
+
+def _combo(bracket: str, key: str) -> str:
+    mods = []
+    for tok in bracket.split(","):
+        t = tok.strip().strip("\"'")
+        if not t:
+            continue
+        mods.append(MODMAP.get(t, t))
+    return "+".join(mods + [key])
+
+
+def _split_key(arg: str):
+    b = re.match(r"\s*\[([^\]]*)\]", arg)
+    if not b:
+        return None
+    rest = arg[b.end():]
+    k = re.search(r"[\"']([^\"']+)[\"']", rest)
+    if not k:
+        return None
+    body = rest[k.end():]
+    d = re.search(r"desc\s*=\s*[\"']([^\"']*)[\"']", body)
+    return _combo(b.group(1), k.group(1)), (d.group(1) if d else ""), body
+
+
+def parse_keys(path: Path):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    chords = _call_spans(text, "KeyChord")
+    chord_spans = [(s, e) for s, e, _ in chords]
+    entries = []
+    for s, e, arg in _call_spans(text, "Key"):
+        if any(cs <= s <= ce for cs, ce in chord_spans):
+            continue
+        p = _split_key(arg)
+        if p and p[1]:
+            entries.append((p[0], p[1]))
+    for _s, _e, carg in chords:
+        head = _split_key(carg)
+        if not head:
+            continue
+        for _is, _ie, inner in _call_spans(carg, "Key"):
+            p = _split_key(inner)
+            if p and p[1]:
+                entries.append((f"{head[0]} → {p[0]}", p[1]))
+    seen = set()
+    out = []
+    for combo, desc in entries:
+        if (combo, desc) in seen:
+            continue
+        seen.add((combo, desc))
+        out.append({"combo": combo, "desc": desc, "source": "qtile-keys"})
+    return out
+
+
+def registry_hints():
+    out = []
+    if not REGISTRY.exists():
+        return out
+    for line in REGISTRY.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        hint = (rec.get("hint") or "").strip()
+        if not hint:
+            continue
+        name = rec.get("name") or ""
+        desc = rec.get("desc") or ""
+        out.append({"combo": hint, "desc": (f"{name} — {desc}" if desc and name else (name or desc)),
+                    "source": "helpctl"})
+    return out
+
+
+def build() -> list[dict]:
+    entries = parse_keys(KEYS_PY) if KEYS_PY.exists() else []
+    have_combos = {e["combo"].lower() for e in entries}
+    for r in registry_hints():
+        if r["combo"].lower() not in have_combos:
+            entries.append(r)
+            have_combos.add(r["combo"].lower())
+    return entries
+
+
+def main() -> int:
+    entries = build()
+    lines = [f"{e['combo']} — {e['desc']}" for e in entries]
+    md = ["# Шпаргалка горячих клавиш (операция «ОМ») — автогенерация",
+          f"# источник: {KEYS_PY}, {REGISTRY}; привязок: {len(entries)}", ""] + lines
+    L.write_text_atomic(L.CACHE / "cheatsheet.md", "\n".join(md) + "\n")
+    if "--json" in sys.argv:
+        print(json.dumps(entries, ensure_ascii=False, indent=1))
+        return 0
+    if "--print" in sys.argv or not L.have("rofi"):
+        print("\n".join(lines))
+        return 0
+    L.run(["rofi", "-dmenu", "-i", "-p", "⌨ Горячие клавиши",
+           "-theme-str", "window { width: 70%; height: 80%; }"],
+          input_text="\n".join(lines) + "\n", timeout=300,
+          env=L.session_env())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

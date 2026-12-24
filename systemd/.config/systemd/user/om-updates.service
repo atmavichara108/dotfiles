@@ -1,0 +1,10 @@
+[Unit]
+Description=ОМ: сводка обновлений (pacman/AUR) — только чтение
+Documentation=file:///home/rudra/dotfiles/docs/om-operation.md
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/bin/om-updates --quiet
+TimeoutStartSec=300
+StandardOutput=journal
+StandardError=journal

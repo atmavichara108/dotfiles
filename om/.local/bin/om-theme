@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""om-theme — единая тема «ОМ»: обои → палитра pywal → все слои.
+
+Слои: qtile (restart), alacritty (import), rofi (@import), dunst
+(-conf ~/.cache/om/dunstrc), btop (themes/wal.theme), tmux (source-file),
+gtk (@import ~/.config/om/gtk-colors.css), nvim (config/autocmds.lua),
+bat (~/.config/bat/themes/om.tmTheme + cache build).
+
+Команды: om-theme pick | set IMAGE | random | apply | list | current
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random as _random
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import om_lib as L  # noqa: E402
+
+WALLDIR = Path(os.environ.get("OM_WALLPAPERS", str(L.HOME / "wallpapers"))).expanduser()
+EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def wallpapers() -> list[Path]:
+    if not WALLDIR.is_dir():
+        return []
+    return sorted(p for p in WALLDIR.iterdir()
+                  if p.is_file() and p.suffix.lower() in EXTS)
+
+
+def rofi_choose() -> str | None:
+    imgs = wallpapers()
+    lines = ["🎲 Случайные обои"]
+    for p in imgs:
+        lines.append(f"{p.name}\0icon\x1f{p}")
+    r = L.run(["rofi", "-dmenu", "-i", "-p", "ОМ · тема", "-show-icons"],
+              input_text="\n".join(lines) + "\n", timeout=180,
+              env=L.session_env())
+    if r.returncode != 0 or not (r.stdout or "").strip():
+        return None
+    sel = r.stdout.strip().split("\n")[0].split("\0")[0]
+    if sel.startswith("🎲"):
+        return "random"
+    for p in imgs:
+        if p.name == sel:
+            return str(p)
+    return None
+
+
+def render_rofi(pal: dict) -> str:
+    c = lambda i: pal.get(f"color{i}", pal["foreground"])  # noqa: E731
+    return (
+        "* {\n"
+        f"    bg:       {pal['background']}e6;\n"
+        f"    bg-alt:   {c(0)}e6;\n"
+        f"    fg:       {pal['foreground']};\n"
+        f"    fg-dim:   {c(8)};\n"
+        f"    accent:   {c(4)};\n"
+        f"    urgent:   {c(1)};\n"
+        f"    border-c: {c(6)};\n"
+        f"    sel:      {c(0)}cc;\n"
+        "}\n"
+    )
+
+
+def render_gtk(pal: dict) -> str:
+    names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+    out = ["/* Сгенерировано om-theme (операция «ОМ») — не править руками */",
+           f"@define-color background {pal['background']};",
+           f"@define-color foreground {pal['foreground']};", ""]
+    for i, n in enumerate(names):
+        out.append(f"@define-color {n} {pal[f'color{i}']};")
+    out.append("")
+    for i, n in enumerate(names):
+        out.append(f"@define-color bright_{n} {pal[f'color{8 + i}']};")
+    return "\n".join(out) + "\n"
+
+
+def _hl(group: str, **kw) -> str:
+    parts = ", ".join(f"{k} = {json.dumps(v)}" for k, v in kw.items())
+    return f'vim.api.nvim_set_hl(0, "{group}", {{ {parts} }})'
+
+
+def render_nvim(pal: dict) -> str:
+    c = lambda i: pal.get(f"color{i}", pal["foreground"])  # noqa: E731
+    bg, fg = pal["background"], pal["foreground"]
+    out = ['-- Сгенерировано om-theme (операция «ОМ»); грузится из config/autocmds.lua',
+           'vim.o.background = "dark"',
+           _hl("Normal", fg=fg, bg=bg),
+           _hl("NormalFloat", fg=fg, bg=c(0)),
+           _hl("FloatBorder", fg=c(6), bg=c(0)),
+           _hl("Comment", fg=c(8), italic="true"),
+           _hl("Constant", fg=c(3)),
+           _hl("String", fg=c(2)),
+           _hl("Function", fg=c(4)),
+           _hl("Keyword", fg=c(5)),
+           _hl("Type", fg=c(6)),
+           _hl("Identifier", fg=c(7)),
+           _hl("Statement", fg=c(5)),
+           _hl("Visual", bg=c(8)),
+           _hl("CursorLine", bg=c(0)),
+           _hl("LineNr", fg=c(8)),
+           _hl("CursorLineNr", fg=c(4)),
+           _hl("StatusLine", fg=fg, bg=c(0)),
+           _hl("StatusLineNC", fg=c(8), bg=bg),
+           _hl("Pmenu", fg=fg, bg=c(0)),
+           _hl("PmenuSel", fg=bg, bg=c(4)),
+           _hl("VertSplit", fg=c(8), bg=bg),
+           _hl("Search", fg=bg, bg=c(4)),
+           _hl("IncSearch", fg=bg, bg=c(3)),
+           _hl("Error", fg=c(1)),
+           _hl("WarningMsg", fg=c(3)),
+           _hl("Title", fg=c(4))]
+    return "\n".join(out) + "\n"
+
+
+def render_dunstrc(base_text: str, pal: dict) -> str:
+    bg = pal["background"] + "e6"
+    fg = pal["foreground"]
+    c = lambda i: pal[f"color{i}"]  # noqa: E731
+    cur = None
+    out = []
+    for line in base_text.splitlines():
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            cur = s[1:-1]
+        if cur in ("urgency_low", "urgency_normal", "urgency_critical") and "=" in line and not s.startswith("#"):
+            key = line.split("=", 1)[0].strip()
+            indent = line[:len(line) - len(line.lstrip())]
+            if key == "background":
+                line = f'{indent}background = "{bg}"'
+            elif key == "foreground":
+                col = {"urgency_low": c(8), "urgency_normal": fg,
+                       "urgency_critical": c(1)}[cur]
+                line = f'{indent}foreground = "{col}"'
+            elif key == "frame_color":
+                col = {"urgency_low": c(6), "urgency_normal": c(6),
+                       "urgency_critical": c(1)}[cur]
+                line = f'{indent}frame_color = "{col}"'
+        elif cur == "global" and "=" in line and not s.startswith("#"):
+            key = line.split("=", 1)[0].strip()
+            indent = line[:len(line) - len(line.lstrip())]
+            if key == "frame_color":
+                line = f'{indent}frame_color = "{c(6)}"'
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def render_tmux(pal: dict) -> str:
+    c = lambda i: pal[f"color{i}"]  # noqa: E731
+    bg, fg = pal["background"], pal["foreground"]
+    return "\n".join([
+        "# Сгенерировано om-theme (операция «ОМ»)",
+        f'set -g status-style "bg={c(0)},fg={fg}"',
+        f'set -g status-left-style "bg={c(4)},fg={bg},bold"',
+        f'set -g status-right-style "fg={c(6)}"',
+        f'set -g window-status-style "fg={c(8)}"',
+        f'set -g window-status-current-style "bg={c(4)},fg={bg},bold"',
+        f'set -g pane-border-style "fg={c(8)}"',
+        f'set -g pane-active-border-style "fg={c(6)}"',
+        f'set -g message-style "bg={c(4)},fg={bg}"',
+        f'set -g message-command-style "bg={c(0)},fg={fg}"',
+        f'set -g mode-style "bg={c(4)},fg={bg}"',
+    ]) + "\n"
+
+
+def render_bat(pal: dict) -> str:
+    c = lambda i: pal[f"color{i}"]  # noqa: E731
+    bg, fg = pal["background"], pal["foreground"]
+
+    def rule(name: str, color: str, italic: bool = False) -> str:
+        extra = "<key>fontStyle</key><string>italic</string>" if italic else ""
+        return (f"<dict><key>name</key><string>{name}</string>"
+                f"<key>scope</key><string>{name}</string>"
+                f"<key>settings</key><dict><key>foreground</key>"
+                f"<string>{color}</string>{extra}</dict></dict>")
+
+    rules = [
+        rule("comment", c(8), True), rule("string", c(2)),
+        rule("constant.numeric", c(3)), rule("constant", c(3)),
+        rule("keyword", c(5)), rule("storage", c(5)),
+        rule("entity.name.function", c(4)), rule("support.function", c(4)),
+        rule("entity.name.type", c(6)), rule("variable", c(7)),
+        rule("punctuation", c(8)), rule("invalid", c(1)),
+    ]
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0"><dict><key>name</key><string>om</string>'
+        '<key>settings</key><array>'
+        '<dict><key>settings</key><dict>'
+        f'<key>background</key><string>{bg}</string>'
+        f'<key>foreground</key><string>{fg}</string>'
+        '</dict></dict>'
+        + "".join(rules) + '</array></dict></plist>\n')
+
+
+def apply(image_arg: str | None = None, quiet: bool = False,
+          use_wal: bool = True) -> int:
+    L.ensure_dirs()
+    img = None
+    if image_arg:
+        img = Path(image_arg).expanduser()
+        if not img.is_absolute():
+            img = WALLDIR / img
+        if not img.exists():
+            print(f"om-theme: нет файла обоев {img}", file=sys.stderr)
+            return 2
+        if use_wal:
+            r = L.run(["wal", "-i", str(img), "--cols16", "--saturate", "0.5",
+                       "-a", "85", "-q"], timeout=40)
+            if r.returncode != 0:
+                print(f"om-theme: wal rc={r.returncode}: {r.stderr[:200]}",
+                      file=sys.stderr)
+                return 3
+    pal = L.load_palette()
+    if not pal:
+        print("om-theme: нет палитры wal — сначала om-theme set <обои>",
+              file=sys.stderr)
+        return 3
+    wp = img or (Path(pal["wallpaper"]) if pal.get("wallpaper") else None)
+    if wp and wp.exists() and L.have("feh"):
+        L.run(["feh", "--bg-fill", str(wp)], timeout=10, env=L.session_env())
+    L.write_text_atomic(L.CFG / "rofi-colors.rasi", render_rofi(pal))
+    src = L.WAL_CACHE / "colors-alacritty.toml"
+    if src.exists():
+        L.write_text_atomic(L.CFG / "alacritty-colors.toml",
+                            src.read_text(encoding="utf-8"))
+    base = L.HOME / ".config/dunst/dunstrc"
+    if base.exists():
+        L.write_text_atomic(L.CACHE / "dunstrc",
+                            render_dunstrc(base.read_text(encoding="utf-8"), pal))
+    bt = Path(os.environ.get("OM_BTOP_THEMES",
+                             str(L.HOME / ".config/btop/themes")))
+    btsrc = L.WAL_CACHE / "btopwal.theme"
+    if btsrc.exists():
+        bt.mkdir(parents=True, exist_ok=True)
+        L.write_text_atomic(bt / "wal.theme", btsrc.read_text(encoding="utf-8"))
+    tm = L.CFG / "tmux-colors.conf"
+    L.write_text_atomic(tm, render_tmux(pal))
+    if L.have("tmux"):
+        L.run(["tmux", "source-file", str(tm)], timeout=5)
+    L.write_text_atomic(L.CFG / "gtk-colors.css", render_gtk(pal))
+    L.write_text_atomic(L.CFG / "nvim-theme.lua", render_nvim(pal))
+    bat_dir = Path(os.environ.get("OM_BAT_THEMES",
+                                  str(L.HOME / ".config/bat/themes")))
+    bat_dir.mkdir(parents=True, exist_ok=True)
+    L.write_text_atomic(bat_dir / "om.tmTheme", render_bat(pal))
+    if L.have("bat"):
+        L.run(["bat", "cache", "--build"], timeout=120)
+    if not os.environ.get("OM_THEME_NO_RELOAD"):
+        if L.have("systemctl"):
+            L.run(["systemctl", "--user", "restart", "dunst.service"], timeout=10)
+        if L.have("qtile"):
+            L.run(["qtile", "cmd-obj", "-o", "cmd", "-f", "restart"],
+                  timeout=10, env=L.session_env())
+    theme = {"image": str(wp) if wp else "", "ts": L.now_iso(),
+             "palette": {k: pal[k] for k in ("background", "foreground", "cursor")}}
+    L.write_json_atomic(L.STATE / "theme.json", theme)
+    if not quiet:
+        L.notify("Тема «ОМ»", f"{(wp.name if wp else 'палитра')} · слои обновлены",
+                 tag="theme")
+    print(json.dumps(theme, ensure_ascii=False))
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="om-theme",
+                                 description="Единая тема «ОМ» (обои+палитра+слои)")
+    sub = ap.add_subparsers(dest="cmd")
+    sub.add_parser("pick", help="выбрать обои (rofi с превью)")
+    s = sub.add_parser("set", help="поставить тему по файлу обоев")
+    s.add_argument("image")
+    sub.add_parser("random", help="случайные обои")
+    a = sub.add_parser("apply", help="переприменить слои из текущей палитры")
+    a.add_argument("--quiet", action="store_true")
+    sub.add_parser("list", help="список обоев")
+    sub.add_parser("current", help="текущая тема/палитра")
+    args = ap.parse_args(argv)
+
+    if args.cmd == "list":
+        for p in wallpapers():
+            print(p)
+        return 0
+    if args.cmd == "current":
+        st = L.read_json(L.STATE / "theme.json")
+        pal = L.load_palette()
+        print(json.dumps({"state": st, "palette": pal}, ensure_ascii=False, indent=1))
+        return 0 if pal or st else 1
+    if args.cmd == "apply":
+        return apply(None, quiet=getattr(args, "quiet", False), use_wal=False)
+    if args.cmd == "set":
+        return apply(args.image)
+    if args.cmd == "random":
+        imgs = wallpapers()
+        if not imgs:
+            print(f"om-theme: нет обоев в {WALLDIR}", file=sys.stderr)
+            return 2
+        return apply(str(_random.choice(imgs)))
+    if args.cmd == "pick":
+        sel = rofi_choose()
+        if sel is None:
+            return 1
+        if sel == "random":
+            imgs = wallpapers()
+            if not imgs:
+                return 2
+            sel = str(_random.choice(imgs))
+        return apply(sel)
+    ap.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

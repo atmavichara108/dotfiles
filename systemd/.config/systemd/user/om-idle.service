@@ -1,0 +1,14 @@
+[Unit]
+Description=ОМ: политика простоя (dim→lock→suspend, исключение для активных агентов/сборок)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/bin/om-idle run
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

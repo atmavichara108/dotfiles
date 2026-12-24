@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""om-menu — единое меню корабля «ОМ» (rofi dmenu, верхний уровень).
+
+Пункты: тема/обои, снапшоты, обновления, сервисы, прокси, горячие клавиши,
+документация ОМ, агент в проекте, блокировка, меню сессии.
+Использование: om-menu [--print]
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import om_lib as L  # noqa: E402
+
+SELF_DIR = Path(__file__).resolve().parent
+
+
+def _om(name: str) -> list[str]:
+    return [sys.executable, str(SELF_DIR / name)]
+
+
+def rofi_show(title: str, text: str) -> None:
+    if L.have("rofi"):
+        L.run(["rofi", "-e", text, "-p", title], timeout=120, env=L.session_env())
+
+
+def pick_project() -> str | None:
+    proj = L.HOME / "Projects"
+    if not proj.is_dir():
+        return None
+    names = sorted(p.name for p in proj.iterdir() if p.is_dir())
+    r = L.run(["rofi", "-dmenu", "-i", "-p", "ОМ · проект для агента"],
+              input_text="\n".join(names) + "\n", timeout=120, env=L.session_env())
+    sel = (r.stdout or "").strip()
+    if r.returncode != 0 or not sel:
+        return None
+    return str(proj / sel)
+
+
+def run_action(key: str) -> int:
+    env = L.session_env()
+    if key == "theme":
+        return L.run(_om("om-theme") + ["pick"], timeout=200, env=env).returncode
+    if key == "theme-random":
+        return L.run(_om("om-theme") + ["random"], timeout=120, env=env).returncode
+    if key == "snap":
+        r = L.run(_om("om-snapshot") + ["create", "--tag", "menu"], timeout=120)
+        try:
+            d = json.loads(r.stdout or "{}")
+            L.notify("Снапшот «ОМ»", f"создан {d.get('id', '?')} · pkgs {d.get('packages_explicit', '?')}",
+                     tag="snap")
+        except Exception:  # noqa: BLE001
+            pass
+        return r.returncode
+    if key == "snap-list":
+        r = L.run(_om("om-snapshot") + ["list"], timeout=30)
+        rofi_show("Снапшоты «ОМ»", (r.stdout or "").strip() or "нет снапшотов")
+        return 0
+    if key == "updates":
+        return L.run(_om("om-updates") + ["--notify"], timeout=200, env=env).returncode
+    if key == "services":
+        r = L.run(["systemctl", "--user", "--failed", "--no-pager"], timeout=10)
+        r2 = L.run(["systemctl", "--user", "list-timers", "--all", "--no-pager"], timeout=10)
+        txt = ("FAILED:\n" + ((r.stdout or "").strip() or "нет") + "\n\nTIMERS:\n" + "\n".join((r2.stdout or "").splitlines()[:15]))
+        rofi_show("Юниты (systemd --user)", txt)
+        return 0
+    if key == "proxy":
+        r = L.run([str(L.HOME / ".local/bin/proxyctl"), "status"], timeout=10)
+        rofi_show("Прокси", (r.stdout or r.stderr or "?")[:2000])
+        return 0
+    if key == "cheatsheet":
+        return L.run(_om("om-cheatsheet"), timeout=300, env=env).returncode
+    if key == "docs":
+        doc = L.HOME / "dotfiles/docs/om-operation.md"
+        return L.run(["alacritty", "-e", "nvim", "-R", str(doc)], timeout=10, env=env).returncode if L.have("alacritty") else 1
+    if key == "agent":
+        d = pick_project()
+        if not d:
+            return 1
+        op = str(L.HOME / ".opencode/bin/opencode")
+        if not os.path.exists(op):
+            op = "opencode"
+        sess = "om-" + Path(d).name[:24]
+        return L.run(["alacritty", "-e", "tmux", "new", "-A", "-s", sess, "-c", d, op],
+                     timeout=10, env=env).returncode
+    if key == "lock":
+        return L.run(["/usr/local/bin/lock.sh"], timeout=10, env=env).returncode
+    if key == "logout":
+        return L.run(["dm-logout", "-r"], timeout=10, env=env).returncode
+    return 2
+
+
+ITEMS = [
+    ("🎨  Тема · выбрать обои", "theme"),
+    ("🎲  Тема · случайные обои", "theme-random"),
+    ("📸  Снапшот · создать сейчас", "snap"),
+    ("🗂  Снапшоты · список", "snap-list"),
+    ("🔄  Обновления · сводка", "updates"),
+    ("🧰  Сервисы systemd --user", "services"),
+    ("🌐  Прокси · статус", "proxy"),
+    ("⌨  Горячие клавиши", "cheatsheet"),
+    ("📖  Операция «ОМ» — документация", "docs"),
+    ("🤖  Агент в проекте", "agent"),
+    ("🔒  Заблокировать экран", "lock"),
+    ("🚪  Меню сессии", "logout"),
+]
+
+
+def main() -> int:
+    if "--print" in sys.argv:
+        for label, key in ITEMS:
+            print(f"{label}\t{key}")
+        return 0
+    if "--action" in sys.argv:
+        i = sys.argv.index("--action")
+        return run_action(sys.argv[i + 1]) if i + 1 < len(sys.argv) else 2
+    if not L.have("rofi"):
+        print("om-menu: нет rofi", file=sys.stderr)
+        return 2
+    labels = [label for label, _ in ITEMS]
+    r = L.run(["rofi", "-dmenu", "-i", "-p", "ОМ",
+               "-theme-str", "window { width: 620px; }"], input_text="\n".join(labels) + "\n",
+              timeout=300, env=L.session_env())
+    sel = (r.stdout or "").strip()
+    if r.returncode != 0 or not sel:
+        return 1
+    for label, key in ITEMS:
+        if label == sel:
+            return run_action(key)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

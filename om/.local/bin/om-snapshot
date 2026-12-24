@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""om-snapshot — снапшоты состояния перед обновлением + откат (пользовательский слой).
+
+Содержимое снапшота (STATE/snapshots/<id>/):
+  meta.json            — ts, host, dotfiles origin/main sha, счётчики
+  packages-explicit.txt — pacman -Qe (имя+версия)
+  packages-foreign.txt  — pacman -Qm (AUR/локальные)
+  config.tar.gz         — ключевые конфиги из ~ (qtile/alacritty/dunst/rofi/gtk/...)
+
+Команды: create [--tag T] | list [--json] | show ID | restore ID [--to DIR]
+         | prune [--keep N]
+Откат: restore распаковывает архив в каталог (по умолчанию
+STATE/restore/<id>) — копируй нужное вручную; tar распаковывается безопасно.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import om_lib as L  # noqa: E402
+
+SNAPDIR = L.STATE / "snapshots"
+KEEP_DEFAULT = 10
+ID_RE = re.compile(r"^\d{8}-\d{6}(?:-[A-Za-z0-9_.-]{1,32})?$")
+
+CONFIG_ITEMS = [
+    ".config/qtile", ".config/alacritty", ".config/dunst", ".config/rofi",
+    ".config/gtk-3.0", ".config/gtk-4.0", ".config/btop", ".config/bat",
+    ".config/nvim", ".config/om", ".config/wal", ".config/wallust",
+    ".tmux.conf", ".zshrc", ".config/om",
+]
+
+
+def _dotfiles_state() -> dict:
+    out = {}
+    repo = L.HOME / "dotfiles"
+    if (repo / ".git").exists():
+        r = L.run(["git", "-C", str(repo), "rev-parse", "--short", "origin/main"], timeout=10)
+        out["origin_main"] = (r.stdout or "").strip()
+        r = L.run(["git", "-C", str(repo), "status", "--porcelain"], timeout=15)
+        out["dirty"] = len([l for l in (r.stdout or "").splitlines() if l.strip()])
+    return out
+
+
+def _pkg_list(args: list[str]) -> list[str]:
+    r = L.run(["pacman"] + args, timeout=30)
+    return [l.strip() for l in (r.stdout or "").splitlines() if l.strip()]
+
+
+def _config_tar(items: list[str], dest: Path) -> dict:
+    added = []
+    with tarfile.open(dest, "w:gz") as tf:
+        for rel in items:
+            p = L.HOME / rel
+            if not p.exists():
+                continue
+            arc = rel
+            tf.add(str(p), arcname=arc, recursive=True)
+            added.append(rel)
+    return {"items": added, "size": dest.stat().st_size}
+
+
+def snapshot_id(tag: str = "") -> str:
+    base = time.strftime("%Y%m%d-%H%M%S")
+    if tag:
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", tag).strip("-")[:32]
+        if safe:
+            base += "-" + safe
+    return base
+
+
+def create(tag: str = "") -> int:
+    L.ensure_dirs()
+    SNAPDIR.mkdir(parents=True, exist_ok=True)
+    sid = snapshot_id(tag)
+    d = SNAPDIR / sid
+    if d.exists():
+        print(f"om-snapshot: снапшот {sid} уже есть", file=sys.stderr)
+        return 2
+    d.mkdir(parents=True)
+    pkgs_exp = _pkg_list(["-Qe"])
+    pkgs_for = _pkg_list(["-Qm"])
+    L.write_text_atomic(d / "packages-explicit.txt", "\n".join(pkgs_exp) + "\n")
+    L.write_text_atomic(d / "packages-foreign.txt", "\n".join(pkgs_for) + "\n")
+    cfg = _config_tar(CONFIG_ITEMS, d / "config.tar.gz")
+    meta = {"id": sid, "tag": tag, "ts": L.now_iso(), "host": socket.gethostname(),
+            "user": os.environ.get("USER", ""),
+            "dotfiles": _dotfiles_state(),
+            "packages": {"explicit": len(pkgs_exp), "foreign": len(pkgs_for)},
+            "config": cfg}
+    L.write_json_atomic(d / "meta.json", meta)
+    prune(KEEP_DEFAULT, quiet=True)
+    print(json.dumps({"ok": True, "id": sid, "path": str(d),
+                      "packages_explicit": len(pkgs_exp),
+                      "packages_foreign": len(pkgs_for),
+                      "config_items": len(cfg["items"])}, ensure_ascii=False))
+    return 0
+
+
+def _list() -> list[dict]:
+    if not SNAPDIR.is_dir():
+        return []
+    out = []
+    for d in sorted(SNAPDIR.iterdir()):
+        if d.is_dir() and ID_RE.match(d.name):
+            meta = L.read_json(d / "meta.json") or {}
+            out.append({"id": d.name, "ts": meta.get("ts", ""), "tag": meta.get("tag", ""),
+                        "dotfiles": meta.get("dotfiles", {}),
+                        "packages": meta.get("packages", {}),
+                        "size": sum(f.stat().st_size for f in d.iterdir() if f.is_file())})
+    return out
+
+
+def prune(keep: int = KEEP_DEFAULT, quiet: bool = False) -> int:
+    snaps = [d for d in sorted(SNAPDIR.iterdir(), key=lambda p: p.name)
+             if d.is_dir() and ID_RE.match(d.name)] if SNAPDIR.is_dir() else []
+    removed = 0
+    for d in snaps[:-keep] if keep > 0 else snaps:
+        shutil.rmtree(d, ignore_errors=True)
+        removed += 1
+    if not quiet:
+        print(f"om-snapshot: удалено старых {removed}, осталось {max(0, len(snaps) - removed)}")
+    return removed
+
+
+def restore(sid: str, to: str | None) -> int:
+    if not ID_RE.match(sid):
+        print("om-snapshot: неверный id", file=sys.stderr)
+        return 2
+    src = SNAPDIR / sid / "config.tar.gz"
+    if not src.exists():
+        print(f"om-snapshot: нет снапшота {sid}", file=sys.stderr)
+        return 2
+    dest = Path(to).expanduser() if to else (L.STATE / "restore" / sid)
+    dest.mkdir(parents=True, exist_ok=True)
+    n = 0
+    with tarfile.open(src, "r:gz") as tf:
+        members = tf.getmembers()
+        try:
+            tf.extractall(dest, members=members, filter="data")
+        except TypeError:  # старый python без filter
+            tf.extractall(dest, members=members)
+        n = len(members)
+    print(json.dumps({"ok": True, "id": sid, "restored_to": str(dest), "members": n},
+                     ensure_ascii=False))
+    print(f"Скопируй нужное из {dest} в ~ (откат вручную; живой ~ не перезаписан).")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="om-snapshot")
+    sub = ap.add_subparsers(dest="cmd")
+    c = sub.add_parser("create"); c.add_argument("--tag", default="")
+    l = sub.add_parser("list"); l.add_argument("--json", action="store_true")
+    s = sub.add_parser("show"); s.add_argument("id")
+    r = sub.add_parser("restore"); r.add_argument("id"); r.add_argument("--to")
+    p = sub.add_parser("prune"); p.add_argument("--keep", type=int, default=KEEP_DEFAULT)
+    args = ap.parse_args()
+    if args.cmd == "create":
+        return create(args.tag)
+    if args.cmd == "list":
+        snaps = _list()
+        if args.json:
+            print(json.dumps(snaps, ensure_ascii=False, indent=1))
+        else:
+            if not snaps:
+                print("снапшотов нет")
+            for s in snaps:
+                dt = s.get("dotfiles", {}).get("origin_main", "?")
+                print(f"{s['id']}  {s['ts']}  {s['tag'] or '-'}  pkgs={s['packages'].get('explicit', '?')}  dotfiles={dt}  {s['size']}B")
+        return 0
+    if args.cmd == "show":
+        meta = L.read_json(SNAPDIR / args.id / "meta.json")
+        if not meta:
+            print("нет такого снапшота", file=sys.stderr)
+            return 2
+        print(json.dumps(meta, ensure_ascii=False, indent=1))
+        return 0
+    if args.cmd == "restore":
+        return restore(args.id, args.to)
+    if args.cmd == "prune":
+        prune(args.keep)
+        return 0
+    ap.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
