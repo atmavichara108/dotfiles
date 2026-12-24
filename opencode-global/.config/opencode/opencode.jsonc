@@ -217,6 +217,14 @@
         "qwen4-max-plus": { "name": "Qwen4 Max (Token Store)" }
       }
     },
+    "a6api": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "a6api (GPT free, check-in)",
+      "options": { "baseURL": "https://a6api666.top/v1", "apiKey": "{env:A6API_API_KEY}" },
+      "models": {
+        "gpt-6.2-sol": { "name": "GPT-6.2 Sol (a6api free)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true }
+      }
+    },
     "opencode-go": {
       "models": {
         "jev-1.13-free": { "name": "Jev 1.13 Free (Zen)" },
