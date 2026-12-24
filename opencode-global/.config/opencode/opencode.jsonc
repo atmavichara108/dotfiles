@@ -16,9 +16,6 @@
   "compaction": { "buffer": "20%" },
   "agent": {},
   "agents": {},
-  // Ротатор v2 (rotator-router.ts) — автозагрузка каталогом ~/.config/opencode/plugins/
-  // (V2; так же грузятся tree-hygiene и др.). Строка plugins: с путём-файлом даёт
-  // WARN «configured plugin path must be a directory» — не нужна.
   "experimental": { "todo": true, "image_generate": true, "artifacts": true },
   "mcp": {
     "owner-gate": {
@@ -136,16 +133,12 @@
       "name": "AMD Radeon Cloud",
       "options": { "baseURL": "https://developer.amd.com.cn/radeon/api/v1" },
       "models": {
-        "DeepSeek-V4-Flash": { "name": "DeepSeek V4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
+        "DeepSeek-V4-Flash": { "name": "DeepSeek V4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
         "Qwen3.8-Flash-Next": { "name": "Qwen 3.8 Flash Next (Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
-        "MiMo-V2.6-Flash": { "name": "MiMo V2.6 Flash (Vision)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
-        "DeepSeek-V4.1-Flash": { "name": "DeepSeek V4.1 Flash (1M, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
-        "GLM-5.3-Flash": { "name": "GLM 5.3 Flash (256K, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true, "limit": { "context": 262144, "output": 32768 } },
-        // 08.12: объявлены по прямому /v1/models провайдера (16 моделей) — модели живые,
-        // но не были заявлены и выпадали из пула владельца как «нет модели».
-        "Hy4-flash": { "name": "Hy4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
-        "Qwen4-35B-A3B": { "name": "Qwen4 35B A3B", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
-        "d3": { "name": "d3", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
+        "MiMo-V2.6-Flash": { "name": "MiMo V2.6 Flash (Vision)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true },
+        "DeepSeek-V4.1-Flash": { "name": "DeepSeek V4.1 Flash (1M, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
+        "DeepSeek-V4-Flash-Vision-Exp": { "name": "DeepSeek V4 Flash Vision (Exp)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true },
+        "GLM-5.3-Flash": { "name": "GLM 5.3 Flash (256K)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
         "Qwen3.8-27B": { "name": "Qwen 3.8 27B (Vision, 256K)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
       }
     },
@@ -172,25 +165,56 @@
       "name": "Vercel AI Gateway",
       "options": { "baseURL": "https://ai-gateway.vercel.sh/v1" },
       "models": {
-        "google/gemini-2.5-flash-lite": { "name": "Gemini 2.5 Flash Lite", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
-        // Token Pass $5/мес (куплен владельцем 21.12): featured-модели, пробы 21.12 — обе живые (ответ «тест»).
-        "zai/glm-5.3": { "name": "GLM 5.3 (Token Pass, 20x)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
-        "deepseek/deepseek-v4.1-flash-1214": { "name": "DeepSeek V4.1 Flash 1214 (Token Pass, 10x)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
+        "google/gemini-2.5-flash-lite": { "name": "Gemini 2.5 Flash Lite", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
       }
     },
     // NOTE 2026-10-08 (спасено из stash@{4}): jev-1.13/jev-1.13-free включены Рудрой в консоли
     // opencode.ai (org SERP), в models.dev их нет. Декларация ждёт propagated каталога Zen;
     // runtime может резолвить встроенный opencode-go и без конфига — проверено smoke
     // (см. README tools/model-watch).
-    // a6api — временный бесплатный провайдер по слову владельца 21.12 (gpt-6.2-sol, 100 запросов/день).
-    // Base URL из кабинета a6api.cc: https://a6api666.top/v1. Требует ежедневный Check in на странице
-    // Free Tokens (без него ключ отвечает 403 free_token_checkin_required; слетает 19:00 МСК).
-    "a6api": {
+    "tokenstore": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "a6api (GPT free, check-in)",
-      "options": { "baseURL": "https://a6api666.top/v1", "apiKey": "{env:A6API_API_KEY}" },
+      "name": "Token Store",
+      "options": { "baseURL": "https://token-store-edge.tokenstore-hub.workers.dev/v1", "apiKey": "{env:TOKENSTORE_API_KEY}" },
       "models": {
-        "gpt-6.2-sol": { "name": "GPT-6.2 Sol (a6api free)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true }
+        "abyss-roleplay-plus": { "name": "Abyss Roleplay (Token Store)" },
+        "abyss-sensus-plus": { "name": "Abyss Sensus (Token Store)" },
+        "claude-fable-5-1-plus": { "name": "Claude Fable 5 1 (Token Store)" },
+        "claude-haiku-5-5-plus": { "name": "Claude Haiku 5 5 (Token Store)" },
+        "claude-opus-5-5-plus": { "name": "Claude Opus 5 5 (Token Store)" },
+        "claude-sonnet-5-5-plus": { "name": "Claude Sonnet 5 5 (Token Store)" },
+        "deepseek-v4-pro-plus": { "name": "Deepseek V4 Pro (Token Store)" },
+        "deepseek-v4.1-flash-1017-plus": { "name": "Deepseek V4.1 Flash 1017 (Token Store)" },
+        "deepseek-v4.1-flash-1017-uncensored-plus": { "name": "Deepseek V4.1 Flash 1017 Uncensored (Token Store)" },
+        "deepseek-v4.1-flash-abliterated-plus": { "name": "Deepseek V4.1 Flash Abliterated (Token Store)" },
+        "deepseek-v4.1-flash-plus": { "name": "Deepseek V4.1 Flash (Token Store)" },
+        "gemini-3.8-flash-plus": { "name": "Gemini 3.8 Flash (Token Store)" },
+        "gemini-4-argon-plus": { "name": "Gemini 4 Argon (Token Store)" },
+        "gemini-4-carbon-plus": { "name": "Gemini 4 Carbon (Token Store)" },
+        "gemini-4-hydrogen-plus": { "name": "Gemini 4 Hydrogen (Token Store)" },
+        "glm-5-4-plus": { "name": "GLM 5 4 (Token Store)" },
+        "glm-5.3-flash-abliterated-plus": { "name": "GLM 5.3 Flash Abliterated (Token Store)" },
+        "glm-5.3-flash-plus": { "name": "GLM 5.3 Flash (Token Store)" },
+        "glm-5.3-plus": { "name": "GLM 5.3 (Token Store)" },
+        "glm-5.4-plus": { "name": "GLM 5.4 (Token Store)" },
+        "gpt-6-astra-plus": { "name": "GPT 6 Astra (Token Store)" },
+        "gpt-6-luna-plus": { "name": "GPT 6 Luna (Token Store)" },
+        "gpt-6.1-sol-plus": { "name": "GPT 6.1 Sol (Token Store)" },
+        "gpt-6.1-terra-plus": { "name": "GPT 6.1 Terra (Token Store)" },
+        "gpt-6.2-astra-plus": { "name": "GPT 6.2 Astra (Token Store)" },
+        "gpt-6.2-sol-plus": { "name": "GPT 6.2 Sol (Token Store)" },
+        "gpt-6.3-astra-plus": { "name": "GPT 6.3 Astra (Token Store)" },
+        "gpt-oss-120b-fast-plus": { "name": "GPT Oss 120B Fast (Token Store)" },
+        "grok-4.7-plus": { "name": "Grok 4.7 (Token Store)" },
+        "hy4-plus": { "name": "Hy4 (Token Store)" },
+        "kimi-k3-plus": { "name": "Kimi K3 (Token Store)" },
+        "kimi-k3.1-pro-abliterated-plus": { "name": "Kimi K3.1 Pro Abliterated (Token Store)" },
+        "kimi-k3.1-pro-plus": { "name": "Kimi K3.1 Pro (Token Store)" },
+        "mimo-v2.6-flash-plus": { "name": "Mimo V2.6 Flash (Token Store)" },
+        "mimo-v2.6-pro-plus": { "name": "Mimo V2.6 Pro (Token Store)" },
+        "minimax-m4-plus": { "name": "Minimax M4 (Token Store)" },
+        "qwen3.8-max-plus": { "name": "Qwen3.8 Max (Token Store)" },
+        "qwen4-max-plus": { "name": "Qwen4 Max (Token Store)" }
       }
     },
     "opencode-go": {
@@ -213,16 +237,12 @@
       "package": "aisdk:@ai-sdk/openai-compatible",
       "settings": { "baseURL": "https://developer.amd.com.cn/radeon/api/v1" },
       "models": {
-        "DeepSeek-V4-Flash": { "name": "DeepSeek V4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
+        "DeepSeek-V4-Flash": { "name": "DeepSeek V4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
         "Qwen3.8-Flash-Next": { "name": "Qwen 3.8 Flash Next (Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
-        "MiMo-V2.6-Flash": { "name": "MiMo V2.6 Flash (Vision)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
-        "DeepSeek-V4.1-Flash": { "name": "DeepSeek V4.1 Flash (1M, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
-        "GLM-5.3-Flash": { "name": "GLM 5.3 Flash (256K, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true, "limit": { "context": 262144, "output": 32768 } },
-        // 08.12: объявлены по прямому /v1/models провайдера (16 моделей) — модели живые,
-        // но не были заявлены и выпадали из пула владельца как «нет модели».
-        "Hy4-flash": { "name": "Hy4 Flash", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true },
-        "Qwen4-35B-A3B": { "name": "Qwen4 35B A3B", "attachment": false, "reasoning": false, "tool_call": true, "temperature": true, "limit": { "context": 1048576, "output": 32768 } },
-        "d3": { "name": "d3", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
+        "MiMo-V2.6-Flash": { "name": "MiMo V2.6 Flash (Vision)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true },
+        "DeepSeek-V4.1-Flash": { "name": "DeepSeek V4.1 Flash (1M, Vision)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true },
+        "DeepSeek-V4-Flash-Vision-Exp": { "name": "DeepSeek V4 Flash Vision (Exp)", "attachment": true, "reasoning": false, "tool_call": true, "temperature": true },
+        "GLM-5.3-Flash": { "name": "GLM 5.3 Flash (256K)", "attachment": false, "reasoning": true, "tool_call": true, "temperature": true },
         "Qwen3.8-27B": { "name": "Qwen 3.8 27B (Vision, 256K)", "attachment": true, "reasoning": true, "tool_call": true, "temperature": true }
       }
     },
