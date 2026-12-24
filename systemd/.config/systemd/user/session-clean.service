@@ -1,0 +1,10 @@
+[Unit]
+Description=Чистка одноразовых сессий OpenCode (слово владельца 19.12+24.12)
+Documentation=file:///home/rudra/dotfiles/docs/om-operation.md
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/dotfiles/tools/homeostasis/session-clean.py --apply
+TimeoutStartSec=900
+StandardOutput=journal
+StandardError=journal
