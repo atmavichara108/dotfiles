@@ -144,7 +144,11 @@ def main() -> int:
 
     status = str(d.get("status") or "").upper()
     now = int(time.time())
-    key = cause_key(d)
+    # 25.12, слово ЦУ (cu-waits-degraded4-answer-1225, четвёртый цикл): дедуп
+    # по СТАТУСУ, не по классу причины — пока провайдер в DEGRADED, новые
+    # watch-ожидания с тем же ref не открываются (ref = watch-<status>).
+    # Причина остаётся в `what`; ключ причины (cause_key) — в журнале.
+    key = status.lower() or "degraded"
     st = load_state()
 
     # ACTIVE — алерт снимается, стейт сбрасывается (следующая деградация — новая)
@@ -154,11 +158,11 @@ def main() -> int:
             print("dry-run: ACTIVE → ожидание не нужно")
         return 0
 
-    same_key = st.get("key") == key
-    age_min = (now - int(st.get("ts", 0))) / 60 if st.get("ts") else 10 ** 9
-    if same_key and age_min < a.ttl_minutes:
+    if st.get("key") == key:
+        age_min = (now - int(st.get("ts", 0))) / 60 if st.get("ts") else 10 ** 9
         if a.dry_run:
-            print(f"dry-run: повтор той же причины {age_min:.0f} мин назад — молчок")
+            print(f"dry-run: статус {status} не менялся {age_min:.0f} мин — "
+                  "молчок (анти-цикл ЦУ 24.12: без нового watch-ожидания)")
         return 0
 
     cause = human_cause(d)
