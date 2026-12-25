@@ -52,6 +52,14 @@ def broker_mod(monkeypatch):
     return _load("tg_broker_under_test", os.path.join(BIN, "tg-broker.py"))
 
 
+class _SilentReader:
+    """Фейковый peer для watch (подпись с reader после фикса fd-leak 18.12):
+    read() висит до отмены — EOF не наступает, live-цикл работает."""
+
+    async def read(self, n):
+        await asyncio.sleep(3600)
+
+
 def _mk_broker(mod):
     b = mod.Broker.__new__(mod.Broker)
     b.profiles = {n: {"def": p, "env": {}} for n, p in _PROFILES.items()}
@@ -104,7 +112,7 @@ def test_watch_backlog_then_live_and_dedup(broker_mod):
                               "out": False, "row": {"id": 103}})
         task = asyncio.create_task(feed())
         with pytest.raises(asyncio.CancelledError):
-            await b.watch(w, "ssa", 33, min_id=100)
+            await b.watch(_SilentReader(), w, "ssa", 33, min_id=100)
         task.cancel()
 
     asyncio.run(scenario())
@@ -133,7 +141,7 @@ def test_watch_without_min_id_keeps_old_behaviour(broker_mod):
                               "out": False, "row": {"id": 500}})
         task = asyncio.create_task(feed())
         with pytest.raises(asyncio.CancelledError):
-            await b.watch(w, "ssa", 33)  # min_id не передан
+            await b.watch(_SilentReader(), w, "ssa", 33)  # min_id не передан
         task.cancel()
 
     asyncio.run(scenario())
@@ -145,7 +153,7 @@ def test_watch_hr_still_rejected(broker_mod):
     b = _mk_broker(broker_mod)
     w = _Writer()
     w.stop_after = 99
-    asyncio.run(b.watch(w, "hr", "chat", min_id=5))
+    asyncio.run(b.watch(_SilentReader(), w, "hr", "chat", min_id=5))
     assert w.items[0]["ok"] is False
     assert "watch не поддерживается" in w.items[0]["error"]
 
