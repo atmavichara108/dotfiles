@@ -153,9 +153,10 @@ def main() -> int:
 
     # ACTIVE — алерт снимается, стейт сбрасывается (следующая деградация — новая)
     if status in ("ACTIVE", "", "OK"):
-        save_state(key, now, status or "ACTIVE")
         if a.dry_run:
-            print("dry-run: ACTIVE → ожидание не нужно")
+            print("dry-run: ACTIVE → ожидание не нужно, стейт не тронут")
+            return 0
+        save_state(key, now, status or "ACTIVE")
         return 0
 
     if st.get("key") == key:
@@ -167,7 +168,7 @@ def main() -> int:
 
     cause = human_cause(d)
     tag = classify(d.get("warnings") or [])
-    ref = f"watch-{status.lower()}-{key}"
+    ref = f"watch-{key}"
     what = (f"degraded_reason: {tag} — провайдеры шлюза деградированы: " + cause +
             " — разобрать причину и/или вернуть ACTIVE")
     cond = ("статус провайдеров ACTIVE в provider-health.jsonl (проверка "
@@ -183,6 +184,9 @@ def main() -> int:
         print("  ref:", ref)
         return 0
 
+    if a.dry_run:
+        print("dry-run: стейт не пишется")
+        return 0
     os.makedirs(STATE_DIR, exist_ok=True)
     save_state(key, now, status)
     r = subprocess.run(cmd, capture_output=True, text=True)
