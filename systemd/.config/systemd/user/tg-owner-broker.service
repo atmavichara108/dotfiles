@@ -1,0 +1,26 @@
+[Unit]
+Description=tg-broker — второй аккаунт владельца @Atma_Vichara108 (read-only, Р-140)
+Documentation=file:///home/rudra/dotfiles/docs/tg-owner-account.md
+After=network.target
+# ВКЛЮЧАТЬ только после однократного входа владельца:
+#   python3 ~/.local/bin/tg-owner-login.py
+#   systemctl --user enable --now tg-owner-broker.service
+# До появления owner.session брокер завершится (sys.exit) — это штатно.
+
+[Service]
+Type=simple
+# Второй экземпляр брокера: только профиль owner, свой сокет, свой замок
+# (owner.session.lock). Канон 02.12: один вход на аккаунт, ключ открывает
+# один процесс; account.session не трогается.
+Environment=TG_BROKER_PROFILE=owner
+Environment=TG_BROKER_PROFILES=owner
+Environment=TG_BROKER_SOCKET=%h/.local/state/tg-auth/owner-broker.sock
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 %h/dotfiles/scripts/.local/bin/tg-broker.py
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -463,15 +463,24 @@ def _release_send_slot():
 
 class Broker:
     def __init__(self):
+        # Второй экземпляр брокера (второй аккаунт, Р-140): TG_BROKER_PROFILE —
+        # основной профиль, TG_BROKER_PROFILES — какие профили обслуживать
+        # (по умолчанию — все, поведение единственного брокера не меняется).
+        self.primary = os.environ.get("TG_BROKER_PROFILE", "ssa") or "ssa"
+        only = [x.strip() for x in os.environ.get("TG_BROKER_PROFILES", "").split(",")
+                if x.strip()]
         self.profiles = {}
         for name, prof in tg_profile.PROFILES.items():
+            if only and name not in only:
+                continue
             env_file = _expand(prof["env_file"])
             try:
                 env = tg_profile.load_env(env_file)
             except FileNotFoundError:
                 env = {}
             self.profiles[name] = {"def": prof, "env": env}
-        base = self.profiles["ssa"]["env"]
+        penv = (self.profiles.get(self.primary) or {}).get("env") or {}
+        base = penv if penv.get("TG_API_ID") else (self.profiles.get("ssa") or {}).get("env", {})
         self.api_id = base.get("TG_API_ID", "")
         self.api_hash = base.get("TG_API_HASH", "")
         if not self.api_id or not self.api_hash:
@@ -488,7 +497,8 @@ class Broker:
     # --- жизненный цикл --------------------------------------------------
     async def start(self):
         from telethon import TelegramClient, events
-        session = _expand(tg_profile.AUTH_SESSION)
+        session = _expand((self.profiles.get(self.primary) or {}).get("def", {})
+                          .get("session") or tg_profile.AUTH_SESSION)
         if not os.path.exists(session):
             sys.exit(f"tg-broker: нет файла авторизации {session} — сначала "
                      f"вход владельца (tg-login.py), затем запуск брокера")
@@ -1866,6 +1876,15 @@ class Broker:
                 return
             # target/chat/address — один смысл: чат; topic — топик профиля
             target = req.get("address") or req.get("chat") or req.get("target")
+            pdef = (self.profiles.get(profile) or {}).get("def") or {}
+            if pdef.get("read_only") and op in (
+                    "send", "send_file", "send_dm", "topic_create", "topic_close",
+                    "topic_open", "topic_rename", "join", "leave"):
+                res = {"ok": False, "error":
+                       f"профиль {profile}: read_only (Р-140) — {op} запрещён"}
+                writer.write((json.dumps(res, ensure_ascii=False) + "\n").encode())
+                await writer.drain()
+                return
             if op == "ping":
                 res = {"ok": True, "channels": sorted(self.entities)}
             elif op == "whoami":
@@ -1946,7 +1965,12 @@ class Broker:
 
 
 async def amain():
-    lock_path = _expand(tg_profile.AUTH_LOCK)
+    broker = Broker()
+    # Замок — на сессию ОСНОВНОГО профиля этого экземпляра (второй аккаунт —
+    # свой замок на owner.session, канон 02.12: ключ открывает один процесс).
+    primary_session = _expand((broker.profiles.get(broker.primary) or {}).get("def", {})
+                              .get("session") or tg_profile.AUTH_SESSION)
+    lock_path = tg_profile._key_lock_path(primary_session)
     os.makedirs(os.path.dirname(lock_path), exist_ok=True)
     lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     try:
@@ -1955,9 +1979,8 @@ async def amain():
         sys.exit("tg-broker: ключ уже занят другим процессом (сторож или вход) — "
                  "второй потребитель запрещён, это и убивает вход")
 
-    broker = Broker()
     await broker.start()
-    sock = _expand(tg_profile.BROKER_SOCKET)
+    sock = _expand(os.environ.get("TG_BROKER_SOCKET", tg_profile.BROKER_SOCKET))
     if os.path.exists(sock):
         os.unlink(sock)
     os.makedirs(os.path.dirname(sock), exist_ok=True)

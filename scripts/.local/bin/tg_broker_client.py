@@ -8,7 +8,6 @@
 import json
 import os
 import socket
-import time
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -16,41 +15,25 @@ import tg_profile  # noqa: E402
 
 
 def sock_path():
-    return os.path.expanduser(tg_profile.BROKER_SOCKET)
+    """Сокет активного экземпляра брокера: TG_BROKER_SOCKET перекрывает
+    (второй аккаунт Р-140 → owner-broker.sock)."""
+    return os.path.expanduser(os.environ.get("TG_BROKER_SOCKET",
+                                             tg_profile.BROKER_SOCKET))
 
 
-def available(wait_sec=0):
-    """Брокер поднят и отвечает (сокет есть и живой).
-
-    wait_sec>0 — ждать появления/ответа до N секунд: окно рестарта брокера не
-    должно толкать чтение в прямой Telethon-путь (там замок ключа, и выходило
-    одно сообщение «ключ занят» на два разных случая — заявка ЦУ 11.12).
-    """
+def available():
+    """Брокер поднят и отвечает (сокет есть и живой)."""
     path = sock_path()
-    deadline = time.time() + max(0.0, float(wait_sec or 0))
-    while True:
-        if os.path.exists(path):
-            try:
-                call("ping", timeout=5)
-                return True
-            except Exception:  # noqa: BLE001
-                pass
-        if time.time() >= deadline:
-            return False
-        time.sleep(0.5)
-    try:  # недостижимо; оставлено для читаемости структуры
+    if not os.path.exists(path):
         return False
+    try:
+        call("ping", timeout=5)
+        return True
     except Exception:  # noqa: BLE001
         return False
 
 
-# Долгие операции (скачивание крупных файлов на хост) не укладываются в 60 с:
-# без этого клиент рвёт соединение, а брокер продолжает качать «в пустоту».
-LONG_OPS = {"download_to": 1800}
-
-
 def call(op, timeout=60, **kwargs):
-    timeout = max(timeout, LONG_OPS.get(op, 0))
     path = sock_path()
     if not os.path.exists(path):
         raise RuntimeError(

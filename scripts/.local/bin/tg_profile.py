@@ -29,7 +29,10 @@ import fcntl
 AUTH_DIR = "~/.local/state/tg-auth"
 AUTH_SESSION = "~/.local/state/tg-auth/account.session"
 AUTH_LOCK = "~/.local/state/tg-auth/account.session.lock"
-BROKER_SOCKET = "~/.local/state/tg-auth/broker.sock"
+# Сокет брокера: переопределяется env для второго экземпляра (второй аккаунт,
+# Р-140). tg_broker_client.sock_path() и tg-broker.py читают одно и то же.
+BROKER_SOCKET = os.environ.get(
+    "TG_BROKER_SOCKET", "~/.local/state/tg-auth/broker.sock")
 
 PROFILES = {
     "ssa": {
@@ -194,6 +197,27 @@ PROFILES = {
         },
         "journal": "journal.jsonl",
     },
+    "owner": {
+        "name": "owner",
+        # Второй аккаунт владельца @Atma_Vichara108 (Р-140, слово владельца
+        # 25.12). ЧИТАЮЩИЙ профиль: send/send_file/send_dm/topic_*/join/leave
+        # запрещены (read_only), read не помечает прочитанным. Сессия и lock —
+        # отдельные (owner.session); account.session не трогается (канон 02.12).
+        "env_file": "~/.config/ssa-tg/tg.env",   # только TG_API_ID/HASH приложения
+        "session": "~/.local/state/tg-auth/owner.session",
+        "state_dir": "~/.local/state/owner-tg",
+        "targeted": True,
+        "chat_scope": True,
+        "read_only": True,
+        # whitelist пишет sync Отдела HR: /home/rudra/Projects/recruiting-hr/
+        # tools/b2b_tg_sync.py — только диалоги, сопоставленные с лидами B2B.
+        "targets_file": "~/.config/b2b-tg/targets.json",
+        "group_key": None,
+        "group_default": None,
+        "allowed_topics": None,
+        "read_topics": None,
+        "journal": "journal.jsonl",
+    },
     "eva": {
         "name": "eva",
         # Заказ «Одностраничный сайт - Ева, брось!» (мандат ЦУ 14.12,
@@ -225,14 +249,21 @@ PROFILES = {
 
 PREVIEW_MAX = 200
 
+# алиас профиля owner (название Отдела HR — про проектную обвязку B2B)
+PROFILES["b2bowner"] = PROFILES["owner"]
+
 
 def die(msg):
     sys.exit(f"tg-profile: {msg}")
 
 
+ALIASES = {"b2bowner": "owner"}  # второй аккаунт владельца (Р-140)
+
+
 def get_profile():
     """Имя профиля из TG_PROFILE (умолчание ssa). Неизвестное — отказ."""
     name = (os.environ.get("TG_PROFILE") or "ssa").strip()
+    name = ALIASES.get(name, name)
     if name not in PROFILES:
         die(f"неизвестный профиль {name!r} (есть: {sorted(PROFILES)}) — отказ")
     return name
