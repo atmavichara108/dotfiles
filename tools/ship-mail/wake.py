@@ -5,7 +5,8 @@
 повторов: перед зовом предпроверка —
   1. сессия жива (GET /api/session/<id> — 200);
   2. агент резолвится в проекте сессии (.opencode/agent/<agent>.md);
-  3. нет активного хода (time.updated не свежее time.idle — «не занят»);
+  3. нет активного хода (time.busy > time.idle — ход открыт; поле updated не
+     годится: финальный исход пишется после idle, дефект cu-fix-wake-busy-1226);
   4. rate-limit: один зов на SID за 900 секунд (state на диске).
 Не прошёл предпроверку → отказ + инцидент в журнал (НЕ слепой повтор).
 Журнал меты-only: ~/.local/state/opencode/wake/journal.jsonl
@@ -265,6 +266,26 @@ def dead_addrs():
     return dead
 
 
+def busy_gate(t):
+    """Гейт занятости сессии по time-полям (дефект cu-fix-wake-busy-1226).
+
+    Занята ⇔ ход открылся после последнего завершённого: busy > idle.
+    Поле updated НЕ годится как критерий: финальный исход пишется ПОСЛЕ idle,
+    поэтому старая логика (upd > idl) читала любую завершившуюся сессию
+    «занятой» — сессии переставали будиться. Запасной критерий (busy/idl
+    недоступны): updated новее idle и свежее 90с — ход ещё пишет исход.
+    """
+    t = t or {}
+    busy, idl = t.get("busy") or 0, t.get("idle") or 0
+    upd = t.get("updated") or t.get("created") or 0
+    if busy and idl and busy > idl:
+        return False, "session busy (active turn) — не зовём"
+    if not (busy and idl) and upd and idl and upd > idl and \
+            (time.time() * 1000 - upd) < 90_000:
+        return False, "session busy (по updated, запасной критерий) — не зовём"
+    return True, ""
+
+
 def preflight(sid):
     """-> (ok: bool, reason: str, session_data)"""
     req = urllib.request.Request(f"{ENDPOINT}/api/session/{sid}",
@@ -306,10 +327,9 @@ def preflight(sid):
             d["agent_layer"] = ("project" if canonical and os.path.exists(
                 os.path.join(canonical, ".opencode/agent", f"{agent}.md"))
                 else "common")
-    t = d.get("time") or {}
-    upd, idl = t.get("updated") or t.get("created") or 0, t.get("idle") or 0
-    if upd and idl and upd > idl:
-        return False, "session busy (active turn) — не зовём", d
+    ok, why = busy_gate(d.get("time") or {})
+    if not ok:
+        return False, why, d
     return True, "", d
 
 
