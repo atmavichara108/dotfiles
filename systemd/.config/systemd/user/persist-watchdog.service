@@ -1,0 +1,10 @@
+[Unit]
+Description=persist-watchdog — страховка Р-105: живые сессии без свежей записи на диск
+Documentation=file:///home/rudra/dotfiles/tools/homeostasis/persist-watchdog.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/dotfiles/tools/homeostasis/persist-watchdog.py --apply
+# Автозапись metadata-only (kind=note): содержимое сессий не читается и не пишется.
+StandardOutput=journal
+StandardError=journal

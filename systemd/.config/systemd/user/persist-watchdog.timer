@@ -1,0 +1,11 @@
+[Unit]
+Description=persist-watchdog каждые 15 минут (страховка Р-105)
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=15min
+Persistent=true
+Unit=persist-watchdog.service
+
+[Install]
+WantedBy=timers.target
