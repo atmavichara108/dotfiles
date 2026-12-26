@@ -20,7 +20,8 @@ import json
 import os
 import time
 
-HOME = os.path.expanduser("~/.local/state/opencode/live-state")
+HOME = os.environ.get("PERSIST_STATE_DIR") or os.path.expanduser(
+    "~/.local/state/opencode/live-state")
 KINDS = ("owner-word", "decision", "evidence", "wait", "note")
 STALE_MIN = 15
 

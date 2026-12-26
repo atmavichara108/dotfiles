@@ -21,7 +21,7 @@
 Принцип: цель — объект, агрегат — производное. Каждый пишет ТОЛЬКО свой вклад
 (участник + сайдкар сессии), общий файл цели не перезаписывается целиком.
 """
-import argparse, fcntl, json, os, sys, time
+import argparse, fcntl, json, os, subprocess, sys, time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -763,9 +763,34 @@ def cmd_progress(a):
     print(_progress_line(_ensure_items(g)))
 
 
+def _persist_fresh(sid):
+    """Свежесть записи на диск для гейта финала (Р-105, механика persist-guard).
+
+    (True, "") — свежо или проверить нечего (нет sid / нет прибора);
+    (False, диагностическая строка) — устарело или записей нет."""
+    if not sid:
+        return True, ""
+    persist = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "ship-mail", "persist.py")
+    if not os.path.exists(persist):
+        return True, ""
+    try:
+        p = subprocess.run([sys.executable, persist, "check", "--sid", sid],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        # Сторож не должен ломать финал из-за собственной недоступности.
+        return True, f"прибор недоступен ({e.__class__.__name__}) — гейт пропущен"
+    if p.returncode == 0:
+        return True, ""
+    detail = (p.stdout or "").strip().splitlines()
+    return False, (detail[-1] if detail else "persist устарел")
+
+
 def cmd_marker(a):
     """Детерминированный финал цикла: печатает маркер по состоянию пунктов.
-    Финал не зависит от того, что агент помнит — только от файла на диске."""
+    Финал не зависит от того, что агент помнит — только от файла на диске.
+    Гейт Р-105: маркер финала без свежего persist не засчитывается (rc 4):
+    цикл закрыт в файле цели, но состояние сессии не записано на диск."""
     g = _read_goal(a)
     if not g:
         print("LOOP-NO-GOAL")
@@ -780,20 +805,34 @@ def cmd_marker(a):
     doing = [it for it in items if it.get("status") == "doing"]
     todo = [it for it in items if it.get("status") == "todo"]
     blocked = [it for it in items if it.get("status") == "blocked"]
+    marker = None
     if len(done) == total:
-        print("LOOP-DONE")
+        marker = "LOOP-DONE"
+        print(marker)
         print(f"  прогресс: {_progress_line(items)}")
-        return
-    if doing or todo:
+    elif doing or todo:
+        marker = "LOOP-BUDGET"
         nxt = (doing or todo)[0]
-        print("LOOP-BUDGET")
+        print(marker)
         print(f"  следующий: {nxt['id']} {nxt.get('text')}")
         print(f"  прогресс: {_progress_line(items)}")
-        return
-    print("LOOP-BLOCKED")
-    print(f"  прогресс: {_progress_line(items)}")
-    for it in blocked:
-        print(f"  blocked {it['id']}: {it.get('text')} — {it.get('reason') or 'без причины'}")
+    else:
+        marker = "LOOP-BLOCKED"
+        print(marker)
+        print(f"  прогресс: {_progress_line(items)}")
+        for it in blocked:
+            print(f"  blocked {it['id']}: {it.get('text')} — {it.get('reason') or 'без причины'}")
+    # Гейт Р-105: только для своей цели (сайдкар с sid); общие цели (--slug)
+    # не имеют одного ответственного sid — их fresh-check не осмыслен.
+    slug = getattr(a, "slug", "") or ""
+    sid = getattr(a, "session", "") or ""
+    if marker in ("LOOP-DONE", "LOOP-BLOCKED") and not slug and sid:
+        ok, why = _persist_fresh(sid)
+        if not ok:
+            print(f"PERSIST-GATE: финал не засчитан — {why}")
+            print("  запиши состояние (persist.py write --sid <sid> --kind evidence|note) "
+                  "и повтори goal.py marker")
+            sys.exit(4)
 
 
 def cmd_set(a):

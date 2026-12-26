@@ -145,6 +145,14 @@ def check_tool():
             "LOOP-BUDGET" if "LOOP-BUDGET" in out else out.strip()[:60])
 
         s("item", "done", "i2", "--evidence", "ship-check")
+        # Гейт Р-105: LOOP-DONE требует свежего persist — пишем в песочницу.
+        subprocess.run([sys.executable,
+                        os.path.join(DOT, "tools/ship-mail/persist.py"),
+                        "write", "--sid", sid, "--kind", "note",
+                        "--text", "ship-check: запись перед финальным маркером"],
+                       capture_output=True, text=True, timeout=30,
+                       env={**os.environ, "PERSIST_STATE_DIR":
+                            os.path.join(SANDBOX, "persist")})
         rc, out = s("marker")
         add(rc == 0 and "LOOP-DONE" in out, "маркер завершения",
             "LOOP-DONE" if "LOOP-DONE" in out else out.strip()[:60])
@@ -854,6 +862,9 @@ def setup_sandbox():
     global SANDBOX, GOALS_DIR, GOALS_AGGREGATE
     SANDBOX = tempfile.mkdtemp(prefix="shipcheck-sandbox-")
     os.environ["GOAL_STATE_DIR"] = SANDBOX
+    # Гейт Р-105 в goal.py marker читает persist по PERSIST_STATE_DIR —
+    # изолируем и его, иначе песочница видит боевой live-state.
+    os.environ["PERSIST_STATE_DIR"] = os.path.join(SANDBOX, "persist")
     GOALS_DIR = os.path.join(SANDBOX, "goals")
     GOALS_AGGREGATE = os.path.join(SANDBOX, "goal.json")
     os.makedirs(GOALS_DIR, exist_ok=True)
@@ -863,6 +874,7 @@ def setup_sandbox():
 def teardown_sandbox():
     if SANDBOX and os.path.isdir(SANDBOX):
         shutil.rmtree(SANDBOX, ignore_errors=True)
+    os.environ.pop("PERSIST_STATE_DIR", None)
 
 
 
@@ -928,6 +940,44 @@ def exec_mode_violations():
         return []
 
 
+def check_persist_gate():
+    """Гейт Р-105 в goal.py marker (проверка live-прогоном, Р-Д-091):
+    LOOP-DONE/LOOP-BLOCKED без свежего persist — rc 4 и строка PERSIST-GATE;
+    после записи — rc 0. Песочница: изолированный PERSIST_STATE_DIR."""
+    persist_dir = os.path.join(SANDBOX, "persist-gate-check")
+    os.environ["PERSIST_STATE_DIR"] = persist_dir
+    try:
+        sid = "ses_persistgatetest01"
+        goal_dir = os.path.join(os.environ["GOAL_STATE_DIR"], "goals")
+        os.makedirs(goal_dir, exist_ok=True)
+        goal = {"objective": "гейт persist", "criteria": ["маркер"], "kill": "нет",
+                "wip": 1,
+                "items": [{"id": "i1", "text": "пункт", "status": "done",
+                           "evidence": "тест"}]}
+        with open(os.path.join(goal_dir, f"{sid}.json"), "w", encoding="utf-8") as f:
+            json.dump(goal, f, ensure_ascii=False)
+
+        # 1) записей persist нет → гейт должен отказать (rc 4)
+        rc1, out1 = run(["marker", "--session", sid])
+        ok1 = (rc1 == 4 and "LOOP-DONE" in out1 and "PERSIST-GATE" in out1)
+        add(ok1, "persist-gate: маркер без записей",
+            "rc 4 + PERSIST-GATE" if ok1 else f"rc={rc1}, out={out1[:80]!r}")
+
+        # 2) записали свежее → rc 0
+        w = subprocess.run([sys.executable,
+                            os.path.join(DOT, "tools/ship-mail/persist.py"),
+                            "write", "--sid", sid, "--kind", "note",
+                            "--text", "ship-check: тестовая запись гейта"],
+                           capture_output=True, text=True, timeout=30)
+        rc2, out2 = run(["marker", "--session", sid])
+        ok2 = (w.returncode == 0 and rc2 == 0 and "PERSIST-GATE" not in out2)
+        add(ok2, "persist-gate: после записи rc 0",
+            "rc 0" if ok2 else f"write rc={w.returncode}, marker rc={rc2}")
+    finally:
+        shutil.rmtree(persist_dir, ignore_errors=True)
+        os.environ.pop("PERSIST_STATE_DIR", None)
+
+
 def main():
     sandbox = setup_sandbox()
     ap = argparse.ArgumentParser()
@@ -936,6 +986,7 @@ def main():
     check_tool()
     check_skill()
     check_layers()
+    check_persist_gate()
 
     bad = [r for r in rows if not r["ok"]]
     if a.json:
