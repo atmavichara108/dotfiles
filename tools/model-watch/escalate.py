@@ -145,10 +145,15 @@ def main() -> int:
     status = str(d.get("status") or "").upper()
     now = int(time.time())
     # 25.12, слово ЦУ (cu-waits-degraded4-answer-1225, четвёртый цикл): дедуп
-    # по СТАТУСУ, не по классу причины — пока провайдер в DEGRADED, новые
-    # watch-ожидания с тем же ref не открываются (ref = watch-<status>).
-    # Причина остаётся в `what`; ключ причины (cause_key) — в журнале.
-    key = status.lower() or "degraded"
+    # по СТАТУСУ, не по классу причины — пока провайдер деградирован, новые
+    # watch-ожидания с тем же ref не открываются. Причина остаётся в `what`.
+    # 27.12, замечание ЦУ (cu-waits-degraded5-answer-1227): статус ФЛАПАЕТ
+    # (DEGRADED → ERROR → DEGRADED), и по ключу на статус открывались два
+    # ожидания от одного корня. Для любого не-ACTIVE статуса — ОДИН класс
+    # ключа "degraded" (ref watch-degraded); конкретный статус и причина —
+    # в `what`/журнале. ACTIVE (""/OK) — сброс стейта, следующая деградация —
+    # новое ожидание.
+    key = "degraded" if status not in ("ACTIVE", "", "OK") else ""
     st = load_state()
 
     # ACTIVE — алерт снимается, стейт сбрасывается (следующая деградация — новая)
