@@ -149,9 +149,13 @@ def _capability(rep):
     поля считаем по попыткам — вывод из данных, а не догадка."""
     if "capability_pass" in rep:
         return bool(rep["capability_pass"])
+    # Защитный фильтр: старые/битые отчёты на диске могут содержать записи
+    # не-словари (инцидент 29.12: test_report_matrix передаёт [1, 2]); такая
+    # запись в вклад не вносится, а не роняет публикацию матрицы.
     failed = sum(1 for r in rep.get("category_results", [])
-                 for a in r.get("attempts", [])
-                 if a.get("status") != "error" and not a.get("ok"))
+                 if isinstance(r, dict)
+                 for a in (r.get("attempts") or [])
+                 if isinstance(a, dict) and a.get("status") != "error" and not a.get("ok"))
     return (failed == 0 and rep.get("total_fail", 0) == 0
             and rep.get("applicable_tasks", 0) > 0)
 
@@ -177,8 +181,11 @@ def _transport(rep):
     if isinstance(t, dict):
         return t.get("lost_attempts", 0), t.get("attempts", 0)
     lost = sum(1 for r in rep.get("category_results", [])
-               for a in r.get("attempts", []) if a.get("status") == "error")
-    total = sum(len(r.get("attempts", [])) for r in rep.get("category_results", []))
+               if isinstance(r, dict)
+               for a in (r.get("attempts") or [])
+               if isinstance(a, dict) and a.get("status") == "error")
+    total = sum(len(r.get("attempts") or []) for r in rep.get("category_results", [])
+                if isinstance(r, dict))
     return lost, total
 
 
@@ -268,7 +275,8 @@ class ReportWriter:
         # error_rate считается по ПОПЫТКАМ, а не по задачам: строка «ERROR 0» и
         # «error_rate 7.1%» одновременно путают читателя. Называем прямо.
         attempts = [a for r in result.get("category_results", [])
-                    for a in r.get("attempts", [])]
+                    if isinstance(r, dict)
+                    for a in (r.get("attempts") or []) if isinstance(a, dict)]
         terr = [a for a in attempts if a.get("status") == "error"]
         if attempts:
             kinds = {}
@@ -280,12 +288,15 @@ class ReportWriter:
         # Частичная задача из-за таймаута — это не провал способности, и это
         # должно быть видно в отчёте, а не выясняться чтением JSON.
         for r in result.get("category_results", []):
+            if not isinstance(r, dict):
+                continue
             if r.get("avg_score", 1) >= 1:
                 continue
-            lost = [a for a in r.get("attempts", []) if a.get("status") == "error"]
+            lost = [a for a in (r.get("attempts") or [])
+                    if isinstance(a, dict) and a.get("status") == "error"]
             if lost:
                 print(f"  транспортный частичный: {r.get('task_id')} "
-                      f"({len(lost)} из {len(r.get('attempts', []))} попыток — "
+                      f"({len(lost)} из {len(r.get('attempts') or [])} попыток — "
                       f"{lost[0].get('error_kind')}: {lost[0].get('error')})")
         f = result.get("faithfulness") or {}
         print(f"faithfulness: {f.get('verdict', 'n/a')} "
@@ -395,8 +406,8 @@ class ReportWriter:
             f"report_sha={_sha12('tools/bench/report.py')} "
             f"schema_version={schema_txt} строк={len(rows)} -->",
             "",
-            "| модель | квота | задач | способность | измерено | канал (потери/попытки) | strict | PASS | partial | faithfulness | F4 | cost |",
-            "|---|---|---|---|---|---|---|---|---|---|---|---|",
+            "| модель | квота | задач | способность | измерено | канал (потери/попытки) | strict | соответствие | PASS | partial | faithfulness | F4 | cost |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         footnotes = []
         for r in rows:
@@ -418,6 +429,7 @@ class ReportWriter:
                 f"{_capability_word(r)} | "
                 f"{'—' if not int(r.get('applicable_tasks') or 0) else str(r.get('measured_tasks', '—')) + '/' + str(r.get('applicable_tasks', 0))} | "
                 f"{lost}/{att} | {r.get('strict_pass')} | "
+                f"{r.get('success_rate', 0.0):.1%} | "
                 f"{r.get('total_pass', 0)} | {r.get('total_partial', 0)} | "
                 f"{faith_cell} | "
                 f"{_f4(f)} | {r.get('total_cost', 0.0):.4f} |")
