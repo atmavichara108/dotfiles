@@ -1,6 +1,15 @@
 // ~/.config/opencode/lib/exfil-guard-helpers.js
 // Чистые функции гейта exfil (детерминированные, покрываются node --test).
 
+export function hasExfilMarker(cmd) {
+  // Вердикт СБ 9249ee964528 (вариант 1): маркер — ТОЛЬКО явный префикс
+  // команды (`EXFIL_OK=1 …` / `env EXFIL_OK=1 …`). В середине, после `;`/`&&`
+  // или без команды после знака = — это текст, не обход.
+  if (typeof cmd !== "string") return false
+  const t = cmd.replace(/^[ \t]+/, "")
+  return /^EXFIL_OK=1\s/.test(t) || /^env\s+EXFIL_OK=1\s/.test(t)
+}
+
 /**
  * Вырезает тела heredoc из shell-команды: данные (markdown/YAML-правила,
  * примеры с токенами curl/wget/ssh) не являются исполняемым сетевым вызовом,

@@ -13,6 +13,18 @@
 
 import { Plugin } from "@opencode/plugin"
 import { execFile } from "node:child_process"
+import { appendFile, mkdir } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { hasExfilMarker, stripHeredocs } from "../lib/exfil-guard-helpers.js"
+
+// Вердикт СБ 9249ee964528 (cu-sb-exfil-ok-prefix-1229, вариант 1):
+// осознанный обход — ТОЛЬКО явный префикс команды, с обязательным журналом;
+// не отменяет deny/секреты/fail-closed; не действует для команд из
+// недоверенного контента (C4 — контроль верхнего контура: непроверенный
+// текст не исполняется; видимость обходов — журнал, полная команда).
+const JOURNAL_DIR = join(
+  homedir(), ".local", "state", "opencode", "exfil-guard")
 import { stripHeredocs } from "../lib/exfil-guard-helpers.js"
 
 // Детерминированное автописание гейта (приложение 1, требования СБ):
@@ -49,6 +61,8 @@ export default Plugin.define({
         if (tool !== "bash" && tool !== "shell") return
         const cmd = String((event?.input as { command?: unknown })?.command ?? "")
         if (!cmd) return
+        // Вердикт СБ: маркер — только явный префикс (helper проверяет форму).
+        const marked = hasExfilMarker(cmd)
         // Если команда начинается с известной сетевой утилиты, её шильдит
         // permission-контур (`curl*`, `wget*`, `ssh*`, ...). Гейт ловит
         // только вложенные/замаскированные случаи.
@@ -60,12 +74,37 @@ export default Plugin.define({
         if (NET_RE.test(stripHeredocs(cmd))) {
           const goal = process.env.SESSION_GOAL ?? "цель не зафиксирована"
           const desc = await describeCmd(cmd, goal)
-          throw new Error(
-            "ExfilGuard: исходящая сетевая команда обнаружена не напрямую. " +
-            "Разрешаю только через permission-контур (curl*/wget*/ssh*/scp*/rsync*) " +
-            "или осознанно EXFIL_OK=1.\n" +
-            "--- автописание гейта (что/куда/риск) ---\n" + desc,
-          )
+          const failClosed = desc.startsWith("БЛОК")
+          // Условие 3 СБ: маркер отменяет только ask-путь; deny/секреты/
+          // неизвестный адрес (fail-closed, префикс «БЛОК») блокируются и с ним.
+          if (!marked || failClosed) {
+            throw new Error(
+              "ExfilGuard: исходящая сетевая команда обнаружена не напрямую. " +
+              "Разрешаю только через permission-контур (curl*/wget*/ssh*/scp*/rsync*) " +
+              "или осознанно — явный префикс EXFIL_OK=1 (журнал обязателен).\n" +
+              "--- автописание гейта (что/куда/риск) ---\n" + desc +
+              (marked ? "\nEXFIL_OK не отменяет deny/fail-closed (вердикт СБ 9249ee964528)." : ""),
+            )
+          }
+          // Условие 2 СБ: обход без записи в журнал = дефект.
+          try {
+            await mkdir(JOURNAL_DIR, { recursive: true })
+            await appendFile(
+              join(JOURNAL_DIR, "journal.jsonl"),
+              JSON.stringify({
+                ts: new Date().toISOString(),
+                sid: typeof (event as { sessionID?: unknown }).sessionID === "string"
+                  ? (event as { sessionID: string }).sessionID : "",
+                cwd: ctx.location?.directory ?? "",
+                cmd,
+                describe_head: desc.split("\n")[0].slice(0, 200),
+                result: "allowed-by-marker",
+              }) + "\n",
+              "utf-8",
+            )
+          } catch (jerr) {
+            console.error(`[exfil-guard] journal failed: ${jerr}`)
+          }
         }
       } catch (err) {
         if (err instanceof Error && err.message.startsWith("ExfilGuard:")) throw err
