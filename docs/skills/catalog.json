@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-22T11:20",
+  "generated": "2026-12-29T16:16",
   "skills": [
     {
       "layer": "global",
@@ -21,9 +21,9 @@
       "name": "crm-canon",
       "dir": "crm-canon",
       "path": "~/.config/opencode/skills/crm-canon/SKILL.md",
-      "size": 20487,
-      "size_bytes": 34998,
-      "sha256_12": "92f6c0589fa7",
+      "size": 20749,
+      "size_bytes": 35395,
+      "sha256_12": "89e9006fbce2",
       "description": "Вести СРМ по канону — поведение контура, доступы и рутины, применимые к любому инстансу; цифры и адреса живут в справочнике, не здесь.",
       "scope": "общий слой: все агенты, любой проект",
       "last_commit": "—",
@@ -161,7 +161,7 @@
       "sha256_12": "e2b7e2f9d5c4",
       "description": "Указатель на канон цели — скилл goal-loop в общем слое (~/.config/opencode/skills/goal-loop/SKILL.md). Здесь только шпаргалка команд; правила жизни не дублируются.",
       "scope": "проект dotfiles",
-      "last_commit": "648bc03 2026-12-08",
+      "last_commit": "cf610d1 2026-12-09",
       "status": "рабочий",
       "owner": "кафедра заклинаний (Spellmaster)",
       "assigned": []
@@ -191,7 +191,7 @@
       "sha256_12": "14d8eeb6c2e8",
       "description": "Держать общий такт работы — почта (ship-mail), ожидания (waits), сбой-захват (bugfix-capture), флеш-запись (persist). Один ход — одна точка входа; каждый ход начинается с чтения почты и ожиданий; откр",
       "scope": "проект dotfiles",
-      "last_commit": "648bc03 2026-12-08",
+      "last_commit": "b8f5ce8 2026-12-09",
       "status": "рабочий",
       "owner": "кафедра заклинаний (Spellmaster)",
       "assigned": []
@@ -206,7 +206,7 @@
       "sha256_12": "e32bb327ea9e",
       "description": "Развести сессии по адресам — peer-registry адресация, tree-hygiene чужие правки через tree-cop, автоповещение о завершении, письма с продолжением. Использовать при работе в нескольких сессиях Корабля ",
       "scope": "проект dotfiles",
-      "last_commit": "e38b642 2026-11-11",
+      "last_commit": "b8f5ce8 2026-12-09",
       "status": "рабочий",
       "owner": "УАС (файл создан ОШ 11.11)",
       "assigned": []
@@ -221,7 +221,7 @@
       "sha256_12": "25343991361c",
       "description": "Вести реализацию от спеки — спецификация → приёмка → вердиктор. Каждая реализация идёт от утверждённой спеки в docs/specs/ проекта; правка вне спеки запрещена без её обновления; приёмка — только через",
       "scope": "проект dotfiles",
-      "last_commit": "04e520d 2026-12-08",
+      "last_commit": "b8f5ce8 2026-12-09",
       "status": "рабочий",
       "owner": "кафедра заклинаний (Spellmaster)",
       "assigned": []
@@ -236,7 +236,7 @@
       "sha256_12": "7c6743b9cff8",
       "description": "Найти спеку перед работой — /spec канон, spec-home резолв, BLOCKED без fallback. Использовать при любой постановке/правке, требующей спеки, и при работе со спек-файлами.",
       "scope": "проект dotfiles",
-      "last_commit": "e38b642 2026-11-11",
+      "last_commit": "b8f5ce8 2026-12-09",
       "status": "рабочий",
       "owner": "УАС (файл создан ОШ 11.11)",
       "assigned": []
@@ -456,7 +456,7 @@
         "name": "ship-check",
         "path": "~/dotfiles/tools/goal/ship-check.py",
         "role": "гейт механики (41 проверка: regime verify)",
-        "sha256_12": "ce01470032a0",
+        "sha256_12": "5db5c0d1b913",
         "in_base": true,
         "generated": null
       },
