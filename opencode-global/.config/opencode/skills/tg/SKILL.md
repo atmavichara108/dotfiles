@@ -30,8 +30,9 @@ description: Telegram-грамотность агентов — только ч�
 
 - **Операции брокера (12):** `ping`, `whoami`, `admins`, `topics`, `resolve`,
   `dialogs`, `read`, `send`, `send_file`, `chat_info`, `download`, `watch`.
-- **Профили (7):** `ssa` (по умолчанию), `dv`, `serp`, `portal`, `trademind`,
-  `training`, `hr`. Скоуп профиля: топик / весь чат / целевой.
+- **Профили (8):** `ssa` (по умолчанию), `dv`, `serp`, `portal`, `trademind`,
+  `training`, `hr`, `drevo` (проект «Древо Миров», чат -1005752373726, Р-144).
+  Скоуп профиля: топик / весь чат / целевой.
 - **Чтение:** по адресу и топику — `tg-read.py --topic ID | --address СТРОКА
   [--limit N] [--since-id ID] [--no-save]`; вывод `{id, topic, date, from, text}`.
   Живое чтение без явного `--topic` запрещено (кроме `chat_scope`-профилей).
