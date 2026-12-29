@@ -21,8 +21,14 @@ def sock_path():
                                              tg_profile.BROKER_SOCKET))
 
 
-def available():
-    """Брокер поднят и отвечает (сокет есть и живой)."""
+def available(wait_sec: int | None = None) -> bool:
+    """Брокер поднят и отвечает (сокет есть и живой).
+
+    wait_sec принят для совместимости с вызовами tg-read/tg-attach
+    (ожидание рестарта брокера — простой повторный ping, дефект 29.12:
+    TypeError от неожиданного аргумента глотался и читался как «брокер
+    недоступен» при живом брокере).
+    """
     path = sock_path()
     if not os.path.exists(path):
         return False
