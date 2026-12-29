@@ -91,6 +91,22 @@ PROFILES = {
         "group_default": "-1003786610623",
         "journal": "journal.jsonl",
     },
+    "drevo": {
+        "name": "drevo",
+        # Проект «Древо Миров» (Р-144, слово владельца 29.12): группа
+        # «проект Древо Миров» -1005752373726 (форум-топиков нет, chat_scope).
+        # Сессия @AllIsMaya (account.session, общая, не трогать); запись
+        # разрешена — проекту нужен и send; скоуп профиля ТОЛЬКО этот чат.
+        "env_file": "~/.config/portal-tg/tg.env",
+        "session": "~/.local/state/tg-auth/account.session",
+        "state_dir": "~/.local/state/drevo-tg",
+        "group_key": "DREVO_GROUP_ID",
+        "group_default": "-1005752373726",
+        "chat_scope": True,
+        "allowed_topics": None,
+        "read_topics": None,
+        "journal": "journal.jsonl",
+    },
     "trademind": {
         "name": "trademind",
         # Тот же Maya-аккаунт и те же ключи, что у portal: права бота —
