@@ -140,3 +140,7 @@ tools/peer-comms/claims.jsonl
 
 # операционные журналы инструментов (sys-health, follower, anatomy, linkage, pacman)
 /logs/
+
+# Генерённые om-theme темы (пишутся в симлинк-каталоги; не трекаем — regenerated)
+bat/.config/bat/themes/
+btop/.config/btop/themes/
