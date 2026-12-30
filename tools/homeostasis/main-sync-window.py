@@ -21,6 +21,9 @@ import time
 
 HOME = os.path.expanduser("~")
 DOTFILES = os.path.join(HOME, "dotfiles")
+VAULT = os.path.join(HOME, "Projects", "OpenCode-Vault")
+# Цель проверки: --repo dotfiles (умолч.) | --repo vault
+REPO_DIR = DOTFILES
 OPENCODE = "opencode"
 IDLE_MIN = 30          # «активная сессия» = обновлялась раньше N минут назад
 QUIET_MIN = 15         # в дереве dotfiles не должно быть записей за N минут
@@ -28,10 +31,12 @@ EXCLUDE = (".git", "__pycache__")
 
 
 def active_sessions():
+    """Сессии ЭТОГО проекта (cwd=репо): у волта и dotfiles свои сессии —
+    чужие проекты не держат окно."""
     out = []
     try:
         r = subprocess.run([OPENCODE, "session", "list", "-n", "200",
-                            "--format", "json"], cwd=DOTFILES,
+                            "--format", "json"], cwd=REPO_DIR,
                            capture_output=True, text=True, timeout=60)
         data = json.loads(r.stdout) if r.returncode == 0 else []
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
@@ -45,25 +50,41 @@ def active_sessions():
     return out
 
 
+# runtime-записи (таймеры/сторожа пишут постоянно, не агенты) — окно не держат.
+RUNTIME_SKIP = ("control-plane/telemetry/", "control-plane/audit-log.jsonl",
+                "control-plane/live-model-catalog.json")
+RUNTIME_SUFFIX = (".session", ".session-journal", ".pyc", ".log")
+
+
 def recent_writes():
     out = []
     now = time.time()
-    for root, dirs, files in os.walk(DOTFILES):
+    for root, dirs, files in os.walk(REPO_DIR):
         dirs[:] = [d for d in dirs if d not in EXCLUDE]
         for f in files:
+            rel = os.path.relpath(os.path.join(root, f), REPO_DIR)
             p = os.path.join(root, f)
+            if rel.startswith(RUNTIME_SKIP) or rel.endswith(RUNTIME_SUFFIX):
+                continue
             try:
                 if now - os.path.getmtime(p) <= QUIET_MIN * 60:
-                    out.append(os.path.relpath(p, DOTFILES))
+                    out.append(rel)
             except OSError:
                 continue
     return out
 
 
+def SITE(p):
+    return os.path.basename(p)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--repo", choices=["dotfiles", "vault"], default="dotfiles")
     a = ap.parse_args()
+    global REPO_DIR
+    REPO_DIR = DOTFILES if a.repo == "dotfiles" else VAULT
 
     sessions = active_sessions()
     others = [s for s in sessions
@@ -83,7 +104,7 @@ def main():
     if a.json:
         print(json.dumps(res, ensure_ascii=False, indent=1))
         return 0 if ok else 1
-    print(f"ОКНО {'ЕСТЬ' if ok else 'НЕТ'} — {res['criterion']}")
+    print(f"ОКНО {SITE(REPO_DIR)}: {'ЕСТЬ' if ok else 'НЕТ'} — {res['criterion']}")
     print(f"активные сессии (<{IDLE_MIN} мин): {len(sessions)}")
     for s in sessions:
         print(f"  {s['sid'][-8:]} · {s['title']} · {s['age_min']} мин назад")
