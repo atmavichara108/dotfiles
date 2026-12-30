@@ -116,7 +116,7 @@ def dirty_items(repo, now):
             continue
         items.append({"kind": "dirty", "repo": repo, "ref": path,
                       "age_days": round(age_min / 1440.0, 1),
-                      "msg": f"{code} {path}", "owner": None})
+                      "msg": f"грязный ({code})", "owner": None})
     return items
 
 
@@ -184,7 +184,7 @@ def reminded_today(obj_hash):
         for line in open(JOURNAL, encoding="utf-8"):
             r = json.loads(line)
             if r.get("hash") == obj_hash and r.get("day") == day and \
-                    r.get("action") == "reminded":
+                    r.get("action") == "reminded" and r.get("rc") == 0:
                 return True
     except (OSError, json.JSONDecodeError):
         pass
@@ -200,10 +200,17 @@ def letter_text(items, owners):
     lines = ["## Автонапоминание dirt-reminder (слово владельца 30.12: у грязи есть владелец)",
              "",
              "Механизм (git-команды, без LLM) нашёл брошенную грязь в общих деревьях:"]
-    for it in items:
+    for it in items[:40]:
         who = ("владелец " + it["owner"]) if it["owner"] else "владелец не выводим"
         age = f"~{it['age_days']} дн" if it["age_days"] is not None else "возраст ?"
-        lines.append(f"- `{it['repo']}` · {it['kind']} · `{it['ref']}` · {age} · {it['msg']} · {who}")
+        ref = it.get("ref") or ""
+        # ref абсолютным: относительные пути ловит lint-гейт писем («путь без репо»).
+        if ref and not ref.startswith("/") and it["kind"] != "stash":
+            ref = os.path.join(it["repo"], ref)
+        lines.append(f"- `{it['repo']}` · {it['kind']} · `{ref}` · {age} · {it['msg']} · {who}")
+    if len(items) > 40:
+        lines.append(f"- … ещё {len(items) - 40} объект(ов): полный перечень — "
+                     f"`/home/rudra/.local/state/opencode/dirt-reminder/journal.jsonl`")
     lines += ["", "## СДЕЛАНО", "- Напоминание отправлено программно (dirt-reminder).",
               "## ЖДЁТ", "- Владелец объекта: применить/удалить осмысленно или сказать «не нужен».",
               "## ЗАБЛОКИРОВАНО", "- Нет.",
@@ -251,8 +258,10 @@ def main():
         body = letter_text(group, None)
         ref = f"dirt-reminder-{day}-{hashlib.sha256(to.encode()).hexdigest()[:8]}"
         rc, out = send_mail(to, title, ref, body)
+        # Анти-спам пишется ТОЛЬКО по ушедшему письму: rc!=0 — повторим завтра.
         for it in group:
-            journal({"action": "reminded", "hash": it["hash"], "day": day,
+            journal({"action": ("reminded" if rc == 0 else "failed"),
+                     "hash": it["hash"], "day": day,
                      "to": to, "kind": it["kind"], "ref": it["ref"],
                      "repo": it["repo"], "rc": rc, "out": out.strip()[:120]})
         print(f"  → письмо {to[-8:]} ({len(group)} объект.) rc={rc}")
