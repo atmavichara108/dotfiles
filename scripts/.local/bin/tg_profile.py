@@ -91,6 +91,22 @@ PROFILES = {
         "group_default": "-1003786610623",
         "journal": "journal.jsonl",
     },
+    "leon": {
+        "name": "leon",
+        # Проект 3d-site «Ле Он» (Р-145, слово владельца 30.12): группа
+        # «Ле Он» -1006082525317 (не форум, chat_scope), мастер Ле Кун;
+        # @AllIsMaya админ. Сессия account.session (общая, не трогать);
+        # запись разрешена (проект коннектится с мастером).
+        "env_file": "~/.config/portal-tg/tg.env",
+        "session": "~/.local/state/tg-auth/account.session",
+        "state_dir": "~/.local/state/leon-tg",
+        "group_key": "LEON_GROUP_ID",
+        "group_default": "-1006082525317",
+        "chat_scope": True,
+        "allowed_topics": None,
+        "read_topics": None,
+        "journal": "journal.jsonl",
+    },
     "drevo": {
         "name": "drevo",
         # Проект «Древо Миров» (Р-144, слово владельца 29.12): группа
