@@ -114,10 +114,14 @@ def _owner_by_letters(needle, cutoff):
                     head = open(p, encoding="utf-8", errors="ignore").read(2000)
                 except OSError:
                     continue
-                if needle not in head:
+                # Только заголовок+ref (шапка письма), НЕ тело: мои отчёты
+                # перечисляют чужие пути и ложно делали владельцем ИЦ
+                # (cu-ic-dirt-feedback-1230: Control-top «routing»).
+                header = "\n".join(head.splitlines()[:14])
+                if needle not in header:
                     continue
-                m = re.search(r"^from:\s*(ses_[A-Za-z0-9]+)", head, re.M)
-                if m:
+                m = re.search(r"^from:\s*(ses_[A-Za-z0-9]+)", header, re.M)
+                if m and m.group(1) != SENDER:
                     return m.group(1)
                 m = re.search(r"(ses_[A-Za-z0-9]{8,})", guard_ref(head))
                 if m:
@@ -208,10 +212,26 @@ def attribute(text, branch=""):
     for rx, sid in _PREFIX_RX:
         if rx.search(branch or text):
             return sid
+    # stash-сообщения: «SB: …» → СБ; «tree-cop: …»/«vendor-amd» → Ротатор/УАС;
+    # «mcode»/«shiny-wolf» → Движки; «custodian» → Смотритель ДВ-Хаб
+    # (cu-ack-ic-dirt-v2-1230: stash волта — по сообщениям).
+    low0 = (branch or text).lower()
+    if re.search(r"\bsb\s*[:—-]|служба безопасности", low0):
+        return "ses_e8UjUKqF812mPjPYs0AfEoo"
+    if "tree-cop" in low0 or "vendor-amd" in low0:
+        return "ses_e9884e4aeffe7okjn4f7RtavmG"
+    if re.search(r"\bmcode\b|shiny-wolf|shiny wolf", low0):
+        return "ses_euCJx9F9ZX2JXm9SxwMKBfG"
+    if "custodian" in low0:
+        return "ses_ea5bee799ffes5WDriyP61xyB5"
     low = blob.lower()
+    STOP = {"control", "routing", "session", "manifest", "security", "project",
+            "review", "check", "health", "model", "vault", "agent", "agents",
+            "сектор", "отдел", "служба", "центр", "сессия", "координатор",
+            "открытый", "проект", "файл", "таск", "мастер", "ворк", "область"}
     for sid, label in registry_sids():
-        words = [w for w in re.findall(r"[A-Za-zА-Яа-яЁё]{4,}", label.lower())
-                 if w not in ("сектор", "отдел", "служба", "центр")]
+        words = [w for w in re.findall(r"[A-Za-zА-Яа-яЁё]{5,}", label.lower())
+                 if w not in STOP]
         if words and any(w in low for w in words):
             return sid
     return None
@@ -293,14 +313,34 @@ def branch_items(repo, now):
     return items
 
 
+def _shared_checkout_stale(repo):
+    """Общий checkout на старой ветке (своя ветка != main, далеко позади,
+    чужая грязь) — тот же класс, что был у dotfiles до main-sync."""
+    rc, cur, _ = git(repo, "branch", "--show-current")
+    cur = cur.strip()
+    if not cur or cur in ("main", "master"):
+        return False
+    rc, behind, _ = git(repo, "rev-list", "--count", f"HEAD..origin/main")
+    return rc == 0 and behind.strip().isdigit() and int(behind) > 30
+
+
 def scan(now):
     items = []
     for repo in TREES:
         if not os.path.isdir(os.path.join(repo, ".git")) and \
                 not os.path.isfile(os.path.join(repo, ".git")):
             continue
+        shared_stale = _shared_checkout_stale(repo)
         items += stash_items(repo, now)
         items += dirty_items(repo, now)
+        if shared_stale:
+            # Весь dirty репо — один класс «общий checkout на старой ветке»:
+            # не адресуем 80 файлов владельцам по одному (решение ЦУ
+            # cu-ack-ic-dirt-v2-1230), одна строка ЦУ.
+            for it in items:
+                if it["kind"] == "dirty" and it["repo"] == repo:
+                    it["kind"] = "shared-checkout-stale"
+                    it["owner"] = None
         items += branch_items(repo, now)
         rc, out, _ = git(repo, "worktree", "list", "--porcelain")
         for block in (out or "").split("\n\n"):
@@ -377,31 +417,64 @@ def letter_owner(items):
     return "\n".join(lines)
 
 
-def letter_cu(unresolved, per_owner, deleted):
+def letter_cu(unresolved, per_owner, deleted, old_to_krk, owned_report):
+    """Короткая сводка ЦУ (cu-ic-dirt-feedback-1230): агрегат по репо/виду +
+    топ-10 по возрасту; полный список — в журнале; >30д без владельца → КРК
+    (строка «N старых объектов ушло в КРК»)."""
     lines = ["## Сводка dirt-reminder для ЦУ (слово владельца 30.12)",
              "",
-             f"Прогон: объектов с владельцем {sum(per_owner.values())}, "
-             f"неразрешённых (владелец не выводим) {len(unresolved)}; "
-             f"удалено слитых веток {deleted}."]
-    if per_owner:
-        lines.append("По владельцам: " + ", ".join(
-            f"{sid[-8:]} — {n}" for sid, n in sorted(per_owner.items(),
-                                                     key=lambda x: -x[1])))
-    if unresolved:
-        lines.append("### Неразрешённые (владелец не выводим)")
-        lines += rows_for(unresolved)
+             f"Удалено слитых веток: {deleted}. Написано владельцам: "
+             f"{sum(owned_report.values())} объект(ов) → {len(owned_report)} сессий "
+             f"({' · '.join(f'{sid[-8:]}—{n}' for sid, n in sorted(owned_report.items(), key=lambda x: -x[1]))}).",
+             f"В КРК (старше 30 дн, без владельца): {old_to_krk} объект(ов) — список в "
+             f"`/home/rudra/.local/state/opencode/dirt-reminder/krk-old.jsonl`.",
+             f"Неразрешённых (в возрасте ≤30 дн): {len(unresolved)}."]
+    # агрегат по репо/виду
+    agg = {}
+    for it in unresolved:
+        key = (SITE(it["repo"]), it["kind"])
+        a = agg.setdefault(key, [0, 0.0])
+        a[0] += 1
+        a[1] = max(a[1], it.get("age_days") or 0)
+    if agg:
+        lines.append("### Агрегат по репо/виду (старш. возраст)")
+        for (repo, kind), (cnt, mx) in sorted(agg.items(), key=lambda x: -x[1][1]):
+            lines.append(f"- {repo} · {kind}: {cnt} объект(ов), старш. {mx:.0f} дн")
+    # топ-10 по возрасту
+    top = sorted(unresolved, key=lambda it: -(it.get("age_days") or 0))[:10]
+    if top:
+        lines.append("### Топ-10 по возрасту (полный список — журнал)")
+        for it in top:
+            ref = it.get("ref") or ""
+            if ref and not ref.startswith("/") and it["kind"] != "stash":
+                ref = os.path.join(it["repo"], ref)
+            lines.append(f"- `{it['repo']}` · {it['kind']} · `{ref}` · "
+                         f"~{it.get('age_days') or 0:.0f} дн")
     lines += ["", "## СДЕЛАНО", "- Обход и рассылка выполнены программно (dirt-reminder).",
-              "## ЖДЁТ", "- ЦУ: назначить владельцев неразрешённым или подтвердить «ничьё».",
+              "## ЖДЁТ", "- ЦУ/КРК: разбор по спискам (журнал, krk-old).",
               "## ЗАБЛОКИРОВАНО", "- Нет.",
               "После выполнения — продолжаю приём заявок."]
     return "\n".join(lines)
 
 
 def send_mail(to, title, ref, body):
-    r = subprocess.run(["bash", SEND, "send", "--to", to, "--from", SENDER,
-                        "--title", title, "--ref", ref, "--text", body],
-                       capture_output=True, text=True, timeout=120)
-    return r.returncode, (r.stdout or "") + (r.stderr or "")
+    """Через --file (не --text): бэктики/`$(…)` в теле оболочка бы вырезала
+    (дефект 30.12: сводка rc=2 из-за искажённого --text)."""
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="dirt-", suffix=".md",
+                                dir="/tmp/opencode")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(body)
+        r = subprocess.run(["bash", SEND, "send", "--to", to, "--from", SENDER,
+                            "--title", title, "--ref", ref, "--file", path],
+                           capture_output=True, text=True, timeout=120)
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 def main():
@@ -446,6 +519,19 @@ def main():
 
     live = [it for it in items
             if not (it["kind"] == "branch" and it.get("merged"))]
+    # >30 дн и без владельца — в КРК (weekly hygiene-trash), не в шум ЦУ
+    old_cut = [it for it in live
+               if not it["owner"] and (it.get("age_days") or 0) > 30
+               and it["kind"] != "shared-checkout-stale"]
+    old_hashes = {it["hash"] for it in old_cut}
+    live = [it for it in live if it["hash"] not in old_hashes]
+    if a.apply and old_cut:
+        os.makedirs(STATE, exist_ok=True)
+        with open(os.path.join(STATE, "krk-old.jsonl"), "w", encoding="utf-8") as f:
+            for it in old_cut:
+                f.write(json.dumps({"repo": it["repo"], "kind": it["kind"],
+                                    "ref": it["ref"], "age_days": it["age_days"]},
+                                   ensure_ascii=False) + "\n")
     unresolved = [it for it in live if not it["owner"]]
     per_owner = {}
     for it in live:
@@ -480,8 +566,9 @@ def main():
         title = (f"dirt-reminder сводка: владельцам {owned_n} "
                  f"объект(ов), неразрешённых {len(unresolved)}, удалено веток {deleted}")
         ref = f"dirt-reminder-cu-{day}-{time.strftime('%H%M')}"
-        body = letter_cu(unresolved, {k: len(v) for k, v in per_owner.items()},
-                         deleted)
+        owned_report = {k: len(v) for k, v in per_owner.items()}
+        body = letter_cu(unresolved, owned_report, deleted, len(old_cut),
+                         owned_report)
         rc, out = send_mail(CU, title, ref, body)
         print(f"  → сводка ЦУ rc={rc}")
         for it in unresolved:
