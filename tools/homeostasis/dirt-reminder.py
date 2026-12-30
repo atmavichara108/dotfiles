@@ -207,6 +207,11 @@ def attribute(text, branch=""):
     for nd in needles:
         sid = _owner_by_letters(nd, cutoff) or _owner_by_sent(nd) or \
             _owner_by_cmdlog(nd)
+        # Самопривязка запрещена: ИЦ (SENDER) — тот, кто СКАНИРУЕТ и цитирует
+        # refs в своих отчётах/командах; его присутствие в письмах/cmdlog —
+        # не владение (дефект 30.12: 3 объекта ложно ушли ИЦ).
+        if sid and sid == SENDER and "ses_" not in nd:
+            continue
         if sid:
             return sid
     for rx, sid in _PREFIX_RX:
