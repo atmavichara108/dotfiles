@@ -1,0 +1,10 @@
+[Unit]
+Description=dirt-reminder раз в сутки (брошенная грязь: stash/untracked/ветки)
+
+[Timer]
+OnCalendar=*-*-* 10:30:00
+Persistent=true
+Unit=dirt-reminder.service
+
+[Install]
+WantedBy=timers.target

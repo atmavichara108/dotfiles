@@ -1,0 +1,9 @@
+[Unit]
+Description=dirt-reminder — напоминалка про брошенную грязь в общих git-деревьях (слово владельца 30.12)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/dotfiles/tools/homeostasis/dirt-reminder.py --apply
+# git-команды, без LLM; письма — только владельцам/сводка ЦУ, анти-спам сутки.
+StandardOutput=journal
+StandardError=journal
