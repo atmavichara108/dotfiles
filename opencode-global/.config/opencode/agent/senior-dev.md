@@ -10,6 +10,7 @@ permission:
   doom_loop: allow
   external_directory:
     "*": deny
+    "/home/rudra/.local/share/ship-mail/**": allow
     "/home/rudra/Projects/serp/**": allow
     "/home/rudra/Projects/SSA/products/serp/**": allow
     "/home/rudra/Projects/SSA/products/seo-outreach/**": allow

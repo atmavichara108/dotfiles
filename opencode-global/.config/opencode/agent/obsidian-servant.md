@@ -8,6 +8,7 @@ permission:
   doom_loop: ask
   external_directory:
     "*": deny
+    "/home/rudra/.local/share/ship-mail/**": allow
     "/home/rudra/Projects/TradingMind/**": allow
     "/home/rudra/Projects/OpenCode-Vault/**": allow
     "/home/rudra/dotfiles/**": allow
