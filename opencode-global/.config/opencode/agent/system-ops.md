@@ -10,6 +10,7 @@ permission:
     "/home/rudra/Projects/AndroidOS/coordination/bridge/evidence/**": allow
   external_directory:
     "*": deny
+    "/home/rudra/.local/share/ship-mail/**": allow
     "/home/rudra/Projects/AndroidOS/coordination/bridge": allow
     "/home/rudra/Projects/AndroidOS/coordination/bridge/**": allow
     "/home/rudra/Projects/AndroidOS/coordination/bridge/tasks/**": allow

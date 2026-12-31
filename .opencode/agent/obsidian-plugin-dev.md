@@ -8,6 +8,7 @@ permission:
   doom_loop: allow
   external_directory:
     "*": deny
+    "/home/rudra/.local/share/ship-mail/**": allow
     "/home/rudra/Projects/OpenCode-Vault/.obsidian/plugins/**": allow
     "/home/rudra/Projects/OpenCode-Vault-plugins-sandbox/**": allow
     "/home/rudra/Projects/OpenCode-Vault/**": allow
