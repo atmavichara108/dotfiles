@@ -1,0 +1,23 @@
+[Unit]
+Description=leon-tg-guard — push-сторож входящих группы «Ле Он» (проект 3d-site, мастер Ле; TG: журнал меты-only + wake сессии 3d-site на чужие сообщения)
+Documentation=file:///home/rudra/dotfiles/scripts/.local/bin/permapark-tg-guard.py
+After=network-online.target tg-broker.service opencode-serve.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/home/rudra
+ExecStart=/usr/bin/python3 %h/dotfiles/scripts/.local/bin/permapark-tg-guard.py
+Environment=TG_GUARD_PROFILE=leon
+Environment=TG_GUARD_UNIT=leon-tg-guard.service
+Environment=TG_WAKE_SESSION_ID=ses_d3e192628ffeZtfAVbdLC5cNSd
+Environment="TG_WAKE_SESSION_TITLE=Проект 3d-site (Ле Он)"
+Environment=TG_OWNER_USER=AllIsMaya
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
