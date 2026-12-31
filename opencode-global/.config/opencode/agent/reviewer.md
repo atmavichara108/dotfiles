@@ -21,7 +21,6 @@ permission:
   webfetch: deny
   bash:
     "*": deny
-    "/home/rudra/.local/share/ship-mail/**": allow
     "sudo *": deny
     "chown *": deny
     "chmod *": deny

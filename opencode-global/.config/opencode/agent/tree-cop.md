@@ -18,7 +18,6 @@ permission:
 
   bash:
     "*": deny
-    "/home/rudra/.local/share/ship-mail/**": allow
     "python3 *": allow
     ".venv/bin/python *": allow
     "git status*": allow
