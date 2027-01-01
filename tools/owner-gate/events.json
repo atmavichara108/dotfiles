@@ -199,6 +199,16 @@
       ],
       "canon_ref": "Р-108: секреты — файлом 600, не перепиской; AGENTS.md: секреты — только через Ворота",
       "secret_file": "site3d-admin-password"
+    },
+    {
+      "id": "arena.api-token",
+      "title": "Токен Arena API (platform.arena.ai) — подключение OpenCode",
+      "trigger": "слово владельца 01.01 (мандат ЦУ cu-mandate-ic-arena-0101): «я подключаю арена апи. зарегался. просят подключить кодинг тулс curl -fsSL https://platform.arena.ai/setup.sh | bash — команду я не выполнял — нужен твой анализ и дальнейшие действия по подключению» — токен из панели ключей platform.arena.ai вводится только через Ворота",
+      "tools": [
+        "ask_secret"
+      ],
+      "canon_ref": "Р-108: секреты — файлом 600, не перепиской; AGENTS.md: секреты — только через Ворота; цель — файл секрета arena.token (0600), путь и права выдаёт Ворота",
+      "secret_file": "arena.token"
     }
   ]
 }
